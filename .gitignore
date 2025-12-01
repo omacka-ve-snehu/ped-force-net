@@ -1,0 +1,12 @@
+*.ndjson
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pkl
+*.DS_Store
+/logs/
+*.gif
+*.out
+*.log
+data/forces/
