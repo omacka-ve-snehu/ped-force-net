@@ -9,6 +9,14 @@ from tqdm import tqdm
 import os
 
 class JulichLoader(BaseLoader):
+    def __init__(self, paths_and_names: list[tuple[str, str]] = None):
+        if paths_and_names is None:
+            paths_and_names = []        
+        self.paths_and_names = paths_and_names
+
+    def add(self, path_and_name: tuple[str, str]):
+        self.paths_and_names.append(path_and_name)
+
     def _load_frames(
         self,
         path: str,
@@ -62,13 +70,6 @@ class JulichLoader(BaseLoader):
 class JulichCaserneLoader(JulichLoader):
     fps = 25.0
     frame_step = 1
-    default_path = "./data/datasets/julich_bottleneck_caserne"
-
-    default_scenes = [
-        'b090', 'b100', 'b110', 'b120', 'b140', 
-        'b180', 'b200', 'b220', 'b250', 'l0', 
-        'l2', 'l4', 'b160'
-    ]
 
     goal_position = Point2D(x=4.9, y=0.0)
     
@@ -92,17 +93,15 @@ class JulichCaserneLoader(JulichLoader):
     }
 
     def __init__(self, paths_and_names: list[tuple[str, str]] = None):
-        if paths_and_names is not None:
-            self.paths_and_names = paths_and_names
-        else:
-            self.paths_and_names = [(os.path.join(self.default_path, (name + '.txt')), name) for name in self.default_scenes]
-        
+        super().__init__(paths_and_names)
     
     def load(self, print_progress: bool = True) -> Scenes:
+        if len(self.paths_and_names) == 0:
+            return {}
         scenes = {}
         for path, name in tqdm(
             self.paths_and_names, 
-            desc=f"Loading scenes for juelich_hermes dataset...", 
+            desc=f"Loading scenes for juelich_bottleneck_caserne dataset...", 
             disable=not print_progress):
             scene = Scene(
                 id=f"juelich_{name}",
@@ -117,20 +116,6 @@ class JulichCaserneLoader(JulichLoader):
 class JulichHermesLoader(JulichLoader):
     fps = 16.0
     frame_step = 1
-    default_path = "./data/datasets/julich_hermes"
-
-    default_scenes = [
-        "ao-240-400", "ao-300-400", "ao-440-400", "ao-500-400",
-        "eo-240-050-240", "eo-240-060-240",  "eo-240-080-240", "eo-240-100-240", 
-        "eo-240-150-240", "eo-240-240-240", "eo-300-050-300", "eo-300-060-300", 
-        "eo-300-080-300", "eo-300-150-300", "eo-300-300-300", "eo-300-frei1",
-        "uo-050-180-180", "uo-065-240-240", "uo-080-300-300", "uo-100-180-180", 
-        "uo-120-300-300", "uo-145-180-180", "uo-180-180-070", "uo-180-180-120", 
-        "uo-180-180-180", "uo-180-300-300",  "uo-240-240-100", "uo-240-240-160",
-        "uo-240-240-240", "uo-300-300-080", "uo-300-300-120", "uo-300-300-200", 
-        "uo-300-300-300",
-        "ao-360-400", "eo-300-100-300", "uo-240-300-300"
-    ]
 
     goal_positions = {
         "eo": Point2D(x=4.9, y=-1.25),  #ecke offen, flow in a corner
@@ -186,27 +171,25 @@ class JulichHermesLoader(JulichLoader):
     }
 
     def __init__(self, paths_and_names: list[tuple[str, str]] = None):
-        if paths_and_names is not None:
-            self.paths_and_names = paths_and_names
-        else:
-            self.paths_and_names = [(os.path.join(self.default_path, (name + '.txt')), name) for name in self.default_scenes]
-        
+        super().__init__(paths_and_names)
     
     def load(self, print_progress: bool = True) -> Scenes:
+        if len(self.paths_and_names) == 0:
+            return {}
         scenes = {}
         for path, name in tqdm(
             self.paths_and_names, 
             desc=f"Loading scenes for juelich_hermes dataset...", 
             disable=not print_progress):
-            scene_bounding_box = scene_name.split('-')[0]
+            scene_bounding_box = name.split('-')[0]
             scene_goal = scene_bounding_box
             if scene_goal == "uo":
-                scene_goal += scene_name.split('-')[2]
+                scene_goal += name.split('-')[2]
 
-            goal_position = goal_positions[scene_goal]
+            goal_position = self.goal_positions[scene_goal]
             scene = Scene(
                 id=f"juelich_{name}",
-                frames = self._load_frames(path, self.boundaries[name], goal_positions),
+                frames = self._load_frames(path, self.boundaries[name], goal_position),
                 bounding_box=self.bounding_boxes[scene_bounding_box],
                 fps=self.fps
             )
