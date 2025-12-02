@@ -47,4 +47,3 @@ The results contain mainly video of simulations for scenes representative of eve
 
 Models fusion_net 01, 02, 03 were trained on the Julich Caserne dataset, where fps was set to 12.5 (which is incorrect) - that has
 been fixed in the code, but when predicting on Caserne scenes, these models will produce incorrect predictions.  
-The 'ao' scenes are likely the cause behind the models bad behaviour in later epochs. 
