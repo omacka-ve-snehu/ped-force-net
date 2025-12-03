@@ -8,9 +8,6 @@ from data.torch_dataset import TorchSceneDataset
 from typing import Optional
 from entities.frame import Frame
 
-import cProfile
-import pstats
-
 class Predictor:
     def __init__(
         self, 
@@ -69,18 +66,11 @@ class Predictor:
         def save_model_func(self: BaseModel, epoch: int, logs: dict[str, torch.Tensor]) -> None:
             self.save_model(os.path.join(self.logdir, f'weights_run_epoch{epoch}'))
         
-        with cProfile.Profile() as pr:
-            logs = self.model.fit(
-                train_loader, 
-                epochs=epochs, 
-                dev=eval_loader, 
-                callbacks=[save_model_func]
-            )
-
-        stats = pstats.Stats(pr)
-        stats.sort_stats(pstats.SortKey.TIME)
-        print("Training")
-        stats.print_stats()
+        logs = self.model.fit(
+            train_loader, 
+            epochs=epochs, 
+            dev=eval_loader, 
+            callbacks=[save_model_func]
 
         return logs
 
