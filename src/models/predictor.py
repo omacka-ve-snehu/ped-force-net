@@ -71,6 +71,7 @@ class Predictor:
             epochs=epochs, 
             dev=eval_loader, 
             callbacks=[save_model_func]
+        )
 
         return logs
 
