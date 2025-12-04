@@ -126,7 +126,7 @@ def main(args: argparse.Namespace) -> None:
     predictor.train(
         train_dataset.scenes,
         val_dataset.scenes,
-        pred_steps=args.pred_horizon,
+        pred_horizon=args.pred_horizon,
         learning_rate=float(args.lr),
         epochs=args.epochs,
         metrics=metrics

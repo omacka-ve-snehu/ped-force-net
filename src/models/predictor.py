@@ -52,14 +52,12 @@ class Predictor:
         )
         train_loader = torch.utils.data.DataLoader(
             train_dataset,
-            batch_size=self.batch_size,
             pin_memory=True,
             collate_fn=train_dataset.prepare_batch,
             batch_sampler=train_sampler
         )
         eval_loader = torch.utils.data.DataLoader(
             eval_dataset,
-            batch_size=self.batch_size,
             pin_memory=True,
             collate_fn=eval_dataset.prepare_batch,
             batch_sampler=eval_sampler

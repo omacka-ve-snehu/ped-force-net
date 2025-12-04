@@ -190,7 +190,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         person_ids = torch.zeros((batch_size,), dtype=torch.int16)
 
         max_persons_batch = max(1, max(sample[-1].max() for sample in data))
-        max_obstacles_batch = max(1, max(self.scene_info[sample[1]]['num_obstacles'] for sample in data))
+        max_obstacles_batch = max(1, max(len(self.scene_info[sample[1]].obstacles) for sample in data))
 
         batched_positions = torch.zeros((batch_size, num_steps, max_persons_batch, 2), dtype=self.dtype)
         batched_velocities = torch.zeros((batch_size, num_steps, max_persons_batch, 2), dtype=self.dtype)
