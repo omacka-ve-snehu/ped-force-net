@@ -178,8 +178,8 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
     def prepare_batch(self, data: list) -> tuple[tuple, torch.Tensor]:
         """
-        Prepares a batch from list of samples. Generates batched tensors of data for the BatchedFrames initializing method and
-        passes them to the calling function to create a BatchedFrames instance.
+        Prepares a batch from list of samples. Generates batched tensors of data for the BatchedFrames initializing
+        method and passes them to the calling function to create a BatchedFrames instance.
         """
         batch_size = len(data)
         first_scene_id = data[0][1]
@@ -255,3 +255,73 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             (batched_obstacles, batched_obstacles_mask)
         )
         return batched_features, gt_next_positions
+
+class SceneBatchSampler(torch.utils.data.Sampler):
+    """
+    Batch sampler for TorchSceneDataset. Yields batches of indices of samples all with the same frame rate (prediction
+    steps).
+    """
+    def __init__(
+        self,
+        data_source: 'TorchSceneDataset',
+        batch_size: int,
+        shuffle: bool = False,
+        generator: torch.Generator = None
+    ):
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.generator = generator
+        self.data, self.len = self._compute_indices(data_source, batch_size)
+
+    @staticmethod
+    def _compute_indices(data_source: 'TorchSceneDataset', batch_size: int):
+        """
+        Divides sample indices into buckets based on their frame rate.
+        """
+        scene_info = data_source.scene_info
+        samples = data_source.samples
+        data = {}
+        for i, sample in enumerate(samples):
+            scene_id = sample[1]
+            pred_steps = scene_info[scene_id].pred_steps
+
+            if pred_steps in data:
+                data[pred_steps].append(i)
+            else:
+                data[pred_steps] = [i]
+
+        total = 0
+        for pred_steps, samples in data.items():
+            data[pred_steps] = np.array(samples, dtype=np.int64)
+            total += (len(samples) + batch_size - 1) // batch_size
+        return data, total
+
+    def __len__(self):
+        return self.len
+
+    def __iter__(self):
+        """
+        Returns generator. If shuffle=True, shuffles samples of each bucket, divides into blocks of size batch_size and
+        finally shuffles batch_size blocks.
+        """
+        if self.generator is None:
+            seed = int(torch.empty((), dtype=torch.int64).random_().item())
+            generator = torch.Generator()
+            generator.manual_seed(seed)
+        else:
+            generator = self.generator
+
+        batches = []
+        for pred_steps, samples in self.data.items():
+            if self.shuffle:
+                perm = torch.randperm(len(samples), generator=generator).numpy()
+                samples = samples[perm]
+            for i in range(0, len(samples), self.batch_size):
+                batches.append(samples[i:i + self.batch_size].tolist())
+
+        if self.shuffle:
+            for i in torch.randperm(len(batches), generator = generator).tolist():
+                yield batches[i]
+        else:
+            for i in range(len(batches)):
+                yield batches[i]

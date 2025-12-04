@@ -4,7 +4,7 @@ from entities.vector2d import Acceleration, Point2D, ForceDecomposition
 from entities.scene import Scenes, Scene
 from entities.frame import Frame, Frames
 from models.base_model import BaseModel
-from data.torch_dataset import TorchSceneDataset
+from data.torch_dataset import TorchSceneDataset, SceneBatchSampler
 from typing import Optional
 from entities.frame import Frame
 
@@ -40,19 +40,29 @@ class Predictor:
 
         train_dataset = TorchSceneDataset(train_data, pred_horizon, dtype=self.dtype)
         eval_dataset = TorchSceneDataset(val_data, pred_horizon, dtype=self.dtype)
-            
+
+        train_sampler = SceneBatchSampler(
+            data_source=train_dataset,
+            batch_size=self.batch_size,
+            shuffle=True
+        )
+        eval_sampler = SceneBatchSampler(
+            data_source=eval_dataset,
+            batch_size=self.batch_size
+        )
         train_loader = torch.utils.data.DataLoader(
             train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
             pin_memory=True,
-            collate_fn=train_dataset.prepare_batch
+            collate_fn=train_dataset.prepare_batch,
+            batch_sampler=train_sampler
         )
         eval_loader = torch.utils.data.DataLoader(
             eval_dataset,
             batch_size=self.batch_size,
             pin_memory=True,
-            collate_fn=eval_dataset.prepare_batch
+            collate_fn=eval_dataset.prepare_batch,
+            batch_sampler=eval_sampler
         )
 
         self.model.configure(
