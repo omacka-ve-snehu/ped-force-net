@@ -16,7 +16,6 @@ class Predictor:
         batch_size: int = 64, 
         logdir_path: Optional[str] = None,
         dtype: torch.dtype = torch.float32,
-        num_workers: int = None
     ):
         super().__init__()
         self.model = model
@@ -25,18 +24,12 @@ class Predictor:
         self.logdir_path = logdir_path
         self.device = device
         self.dtype = dtype
-        if num_workers is None and torch.get_num_threads() > 2:
-            self.num_workers = 2    # ideal number of workers (may vary across devices)
-        elif num_workers is None:
-            self.num_workers = 0
-        else:
-            self.num_workers = num_workers
 
     def train(
         self,
         train_data: Scenes,
         val_data: Scenes,
-        pred_steps: int,
+        pred_horizon: float,
         learning_rate: float,
         epochs: int,
         loss: str = "mse",
@@ -45,15 +38,22 @@ class Predictor:
         if loss != "mse":
             raise ValueError(f"Loss {loss} not supported")
 
-        train_dataset = TorchSceneDataset(train_data, pred_steps, dtype=self.dtype) 
-        eval_dataset = TorchSceneDataset(val_data, pred_steps, dtype=self.dtype) 
+        train_dataset = TorchSceneDataset(train_data, pred_horizon, dtype=self.dtype)
+        eval_dataset = TorchSceneDataset(val_data, pred_horizon, dtype=self.dtype)
             
-        train_loader = torch.utils.data.DataLoader(train_dataset, batch_size=self.batch_size, num_workers=self.num_workers, prefetch_factor=10, pin_memory=True, shuffle=True, collate_fn=train_dataset.prepare_batch)
-        eval_loader = torch.utils.data.DataLoader(eval_dataset, batch_size=self.batch_size, num_workers=self.num_workers, prefetch_factor=10, pin_memory=True, collate_fn=eval_dataset.prepare_batch)
-        
-        #in case of problems with multiprocessing and pin_memory errors, use the following:
-        #train_loader = torch.utils.data.DataLoader(train_dataset, batch_size=self.batch_size, shuffle=True, collate_fn=train_dataset.prepare_batch)
-        #eval_loader = torch.utils.data.DataLoader(eval_dataset, batch_size=self.batch_size, collate_fn=eval_dataset.prepare_batch)
+        train_loader = torch.utils.data.DataLoader(
+            train_dataset,
+            batch_size=self.batch_size,
+            shuffle=True,
+            pin_memory=True,
+            collate_fn=train_dataset.prepare_batch
+        )
+        eval_loader = torch.utils.data.DataLoader(
+            eval_dataset,
+            batch_size=self.batch_size,
+            pin_memory=True,
+            collate_fn=eval_dataset.prepare_batch
+        )
 
         self.model.configure(
             optimizer=torch.optim.Adam(self.model.parameters(), lr=learning_rate),
@@ -84,7 +84,7 @@ class Predictor:
             bounding_box=(Point2D.zero(), Point2D.zero()),
             fps=float("nan"),
         )
-        dataset = TorchSceneDataset(Scenes({"mock": mock_scene}), pred_steps=0, dtype=self.dtype, print_progress = False)
+        dataset = TorchSceneDataset(Scenes({"mock": mock_scene}), pred_horizon=0.0, dtype=self.dtype, print_progress = False)
         loader = torch.utils.data.DataLoader(dataset, batch_size=self.batch_size, collate_fn=dataset.prepare_batch)
         preds = self.model.predict(loader, as_numpy=True, device=self.device)
 
