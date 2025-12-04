@@ -71,15 +71,8 @@ class TrainableModule(torch.nn.Module):
             epoch_message = f"Epoch={epoch+1}/{epochs}"
             data_and_progress = self._tqdm(
                 dataloader, epoch_message, unit="batch", leave=False, disable=None if verbose == 2 else not verbose)
-            for xs_dict, ys in data_and_progress:
-                xs = BatchedFrames( 
-                    person_ids=xs_dict["person_ids"],
-                    delta_times=xs_dict["delta_times"],
-                    pred_steps=xs_dict["pred_steps"],
-                    focus_persons_data=xs_dict['focus_persons_data'],
-                    other_persons_data=xs_dict['other_persons_data'],
-                    obstacles_data=xs_dict['obstacles_data']
-                ).to(self.device)
+            for xs_tuple, ys in data_and_progress:
+                xs = BatchedFrames(*xs_tuple).to(self.device)
                 ys = ys.to(self.device)
                 logs = self.train_step(xs, ys)
                 message = [epoch_message] + [f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()]
@@ -128,15 +121,8 @@ class TrainableModule(torch.nn.Module):
         self.eval()
         self.loss_metric.reset()
         self.metrics.reset()
-        for xs_dict, ys in dataloader:
-            xs = BatchedFrames( 
-                    person_ids=xs_dict["person_ids"],
-                    delta_times=xs_dict["delta_times"],
-                    pred_steps=xs_dict["pred_steps"],
-                    focus_persons_data=xs_dict['focus_persons_data'],
-                    other_persons_data=xs_dict['other_persons_data'],
-                    obstacles_data=xs_dict['obstacles_data']
-                ).to(self.device)
+        for xs_tuple, ys in dataloader:
+            xs = BatchedFrames(*xs_tuple).to(self.device)
             ys = ys.to(self.device)
             logs = self.test_step(xs, ys)
         verbose and print("Evaluation", *[f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()])
@@ -166,15 +152,8 @@ class TrainableModule(torch.nn.Module):
         self.eval()
         predictions = []
         for batch in dataloader:
-            xs_dict = batch[0] if isinstance(batch, tuple) else batch
-            xs = BatchedFrames( 
-                    person_ids=xs_dict["person_ids"],
-                    delta_times=xs_dict["delta_times"],
-                    pred_steps=xs_dict["pred_steps"],
-                    focus_persons_data=xs_dict['focus_persons_data'],
-                    other_persons_data=xs_dict['other_persons_data'],
-                    obstacles_data=xs_dict['obstacles_data']
-                )
+            xs_tuple = batch[0] if isinstance(batch, tuple) else batch
+            xs = BatchedFrames(*xs_tuple)
             if device is not None:
                 xs = xs.to(device)
             predictions.extend(self.predict_step(xs, as_numpy=as_numpy))
@@ -182,7 +161,6 @@ class TrainableModule(torch.nn.Module):
 
     def predict_step(self, xs, as_numpy=True):
         """An overridable method performing a single prediction step."""
-        xs.to(self.device)        
         with torch.no_grad():
             batch = self.forward(*xs)
             if type(batch) is list:

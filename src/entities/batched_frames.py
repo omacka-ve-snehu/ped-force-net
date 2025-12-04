@@ -1,33 +1,32 @@
 import torch
-from entities.frame import Frame
 
 class BatchedFrames:
     def __init__(
-        self, 
-        person_ids: list[int],
-        delta_times: list[float],
-		pred_steps: int,
+        self,
+        person_ids: torch.Tensor,
+        delta_time: float,
+        pred_steps: int,
         focus_persons_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
         other_persons_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
         obstacles_data: tuple[torch.Tensor, torch.Tensor],
         epsilon: float = 1e-8,
-        dtype: torch.dtype = torch.float32
     ):
         self.person_ids = person_ids        # ids are only used by model when predicting
         self.epsilon = epsilon
-        self.dtype = dtype
         self.steps_count = pred_steps
         self.step = 0
-        self.delta_times = delta_times
+        self.delta_times = torch.full((len(self.person_ids),), delta_time, dtype=torch.float32)
         self.person_positions, self.person_velocities, self.person_goals = focus_persons_data
         self.other_positions, self.other_velocities, self.other_mask = other_persons_data
         self.obstacles, self.obstacles_mask = obstacles_data
   
     def to(self, device: torch.device):
+        self.person_ids = self.person_ids.to(device=device)
+        self.delta_times = self.delta_times.to(device=device)
+
         self.person_positions = self.person_positions.to(device=device)
         self.person_velocities = self.person_velocities.to(device=device)
         self.person_goals = self.person_goals.to(device=device)
-        self.delta_times = self.delta_times.to(device=device)
 
         self.other_positions = self.other_positions.to(device=device)
         self.other_velocities = self.other_velocities.to(device=device)

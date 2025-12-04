@@ -67,15 +67,8 @@ class BaseModel(TrainableModule, ABC):
         self.eval()
         predictions = {}
         for batch in dataloader:
-            xs_dict = batch[0] if isinstance(batch, tuple) else batch 
-            xs = BatchedFrames( 
-                    person_ids=xs_dict["person_ids"],
-                    delta_times=xs_dict["delta_times"],
-                    pred_steps=xs_dict["pred_steps"],
-                    focus_persons_data=xs_dict['focus_persons_data'],
-                    other_persons_data=xs_dict['other_persons_data'],
-                    obstacles_data=xs_dict['obstacles_data']
-                )
+            xs_tuple = batch[0] if isinstance(batch, tuple) else batch
+            xs = BatchedFrames(*xs_tuple)
             if device is not None:
                 xs = xs.to(device)
             predictions.update(self.predict_step(xs, as_numpy=as_numpy))
