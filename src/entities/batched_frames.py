@@ -1,9 +1,10 @@
 import torch
+import numpy as np
 
 class BatchedFrames:
     def __init__(
         self,
-        person_ids: torch.Tensor,
+        person_ids: np.npdarray,
         delta_time: float,
         pred_steps: int,
         focus_persons_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
@@ -21,7 +22,6 @@ class BatchedFrames:
         self.obstacles, self.obstacles_mask = obstacles_data
   
     def to(self, device: torch.device):
-        self.person_ids = self.person_ids.to(device=device)
         self.delta_times = self.delta_times.to(device=device)
 
         self.person_positions = self.person_positions.to(device=device)

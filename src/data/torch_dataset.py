@@ -187,7 +187,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         delta_time = self.scene_info[first_scene_id].delta_time
         num_steps = pred_steps + 1
 
-        person_ids = torch.zeros((batch_size,), dtype=torch.int16)
+        person_ids = np.zeros((batch_size,), dtype=np.int16)
 
         max_persons_batch = max(1, max(sample[-1].max() for sample in data))
         max_obstacles_batch = max(1, max(len(self.scene_info[sample[1]].obstacles) for sample in data))
