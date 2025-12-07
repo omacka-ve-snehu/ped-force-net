@@ -70,7 +70,7 @@ class BaseModel(TrainableModule, ABC):
             xs_tuple = batch[0] if isinstance(batch, tuple) else batch
             xs = BatchedFrames(*xs_tuple)
             if device is not None:
-                xs = xs.to(device)
+                xs = xs.to(device, non_blocking=True)
             predictions.update(self.predict_step(xs, as_numpy=as_numpy))
         return predictions
 

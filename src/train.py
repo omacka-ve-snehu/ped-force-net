@@ -38,6 +38,7 @@ parser.add_argument("--seed", default=21, type=int, help="Random seed.")
 parser.add_argument("--device", default="cpu", type=str, help="Device to use (e.g., 'cpu', 'cuda').")
 parser.add_argument("--threads", default=torch.get_num_threads(), type=int, help="Maximum number of threads to use.")
 parser.add_argument("--redirect_output", action="store_true", help="Redirect stdout and stderr to a file if set.")
+parser.add_argument("--num_workers", required=False, type=int, default=0, help="Number of processes to use during data loading. (recommended 2)")
 
 def main(args: argparse.Namespace) -> None:
     if args.threads:
@@ -70,7 +71,6 @@ def main(args: argparse.Namespace) -> None:
 
     resolved_scenes = resolve_scenes(args.dataset_folder, args.val_scenes, args.train_scenes, args.exclude)
 
-    # in future all julich scenes will be merged, each scene.txt file will contain necessary boundaries, goals, etc.
     train_caserne_loader = JulichCaserneLoader()
     train_hermes_loader = JulichHermesLoader()
     val_caserne_loader = JulichCaserneLoader()
@@ -129,7 +129,8 @@ def main(args: argparse.Namespace) -> None:
         pred_horizon=args.pred_horizon,
         learning_rate=float(args.lr),
         epochs=args.epochs,
-        metrics=metrics
+        metrics=metrics,
+        num_workers=args.num_workers,
     )
 
 if __name__ == "__main__":

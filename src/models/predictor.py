@@ -15,7 +15,7 @@ class Predictor:
         device: str | torch.device,
         batch_size: int = 64, 
         logdir_path: Optional[str] = None,
-        dtype: torch.dtype = torch.float32,
+        dtype: torch.dtype = torch.float32
     ):
         super().__init__()
         self.model = model
@@ -33,7 +33,8 @@ class Predictor:
         learning_rate: float,
         epochs: int,
         loss: str = "mse",
-        metrics: dict = {}
+        metrics: dict = {},
+        num_workers: int = 0
     ) -> dict[str, torch.Tensor]:
         if loss != "mse":
             raise ValueError(f"Loss {loss} not supported")
@@ -52,12 +53,16 @@ class Predictor:
         )
         train_loader = torch.utils.data.DataLoader(
             train_dataset,
+            num_workers=num_workers,
+            prefetch_factor=None if num_workers == 0 else 16,
             pin_memory=True,
             collate_fn=train_dataset.prepare_batch,
             batch_sampler=train_sampler
         )
         eval_loader = torch.utils.data.DataLoader(
             eval_dataset,
+            num_workers=num_workers,
+            prefetch_factor=None if num_workers == 0 else 16,
             pin_memory=True,
             collate_fn=eval_dataset.prepare_batch,
             batch_sampler=eval_sampler

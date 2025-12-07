@@ -1,12 +1,10 @@
 import torch
 import numpy as np
 from entities.scene import Scenes, Scene
-from entities.frame import Frame
-from entities.batched_frames import BatchedFrames
 from tqdm import tqdm
-from dataclasses import dataclass
+from tensordict import TensorDict, tensorclass
 
-@dataclass
+@tensorclass
 class SceneInfo:
     pred_steps: int
     delta_time: float
@@ -14,7 +12,8 @@ class SceneInfo:
     positions_by_frame: torch.Tensor
     velocities_by_frame: torch.Tensor
     persons_mask_by_frame: torch.Tensor
-    person_id_map: np.ndarray
+    num_persons_by_frame: torch.Tensor
+    person_id_map: torch.Tensor
     goals: torch.Tensor
     obstacles: torch.Tensor
 
@@ -29,11 +28,11 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         self.pred_horizon = pred_horizon
         self.dtype = dtype
         self.print_progress = print_progress
-        self.scene_info = dict()
+        self.scene_info = TensorDict({}, batch_size=[])
         self.samples = self._compute_samples(scenes)
 
     @staticmethod
-    def _compute_scene_info(scene: Scene) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, np.ndarray]:
+    def _compute_scene_info(scene: Scene) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Computes scene-specific data.
 
@@ -72,7 +71,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         velocities_by_frame = np.zeros((num_frames, max_persons, 2), dtype=np.float32)
         persons_mask_by_frame = np.zeros((num_frames, max_persons), dtype=bool)
 
-        person_id_map = -np.ones((num_frames, max_person_id), dtype=np.int16)
+        person_id_map = -np.ones((num_frames, max_person_id), dtype=np.int32)
         goals = np.zeros((max_person_id, 2), dtype=np.float32)
 
         for frame_index, frame_id in enumerate(frame_ids):
@@ -103,10 +102,10 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             torch.from_numpy(persons_mask_by_frame),
             torch.from_numpy(goals),
             torch.from_numpy(obstacles),
-            person_id_map
+            torch.from_numpy(person_id_map)
             )
 
-    def _compute_samples(self, scenes: Scenes) -> list[tuple[int, str, list[int], int, int]]:
+    def _compute_samples(self, scenes: Scenes) -> np.ndarray:
         """
         Computes samples (data points for training) for each scene, as well as scene-specific info.
 
@@ -116,42 +115,45 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
         Returns
         -------
-        samples: list
-            A sample is a tuple in the form: (person_id, scene_id, person_indices, start_frame, end_frame),
-            where person_indices is the mapping of person's id to index in respective tensors 
+        samples: np.ndarray
+            A sample is a tuple consisting of (person_id, scene_index, end_frame, max_num_persons), where each
+            scene_id (string) is replaced with scene_index (integer). max_num_persons refers to the maximum number of
+            people that appear in pred_steps + 1 frames.
         """
-        samples = []
-        
+        total_samples = 0
+        for scene_id, scene in scenes.items():
+            pred_steps = 0 if np.isnan(scene.fps) else int(scene.fps/scene.frame_step * self.pred_horizon)
+            for traj in scene.frames.to_trajectories().values():
+                total_samples += len(
+                    traj.get_frames_with_valid_predecessors(pred_steps + 1, scene.frame_step)
+                )
+
         if self.print_progress:
-            total_samples = 0
-            for scene_id, scene in scenes.items():
-                pred_steps = 0 if np.isnan(scene.fps) else int(scene.fps / scene.frame_step * self.pred_horizon)
-                for traj in scene.frames.to_trajectories().values():
-                    total_samples += len(
-                        traj.get_frames_with_valid_predecessors(pred_steps + 1, scene.frame_step)
-                    )
             sample_pbar = tqdm(total=total_samples, desc="Precalculating samples")
 
-        for scene_id, scene in scenes.items():
+        samples = np.zeros((total_samples, 4), dtype=np.int16)
+        samples_index = 0
+        for scene_index, (scene_id, scene) in enumerate(scenes.items()):
             f_step = scene.frame_step
             delta_time = f_step / scene.fps
             pred_steps = 0 if np.isnan(scene.fps) else int(self.pred_horizon/delta_time)
             frame_offset = next(iter(scene.frames.items()))[0]
 
             positions_by_frame, velocities_by_frame, persons_mask_by_frame, goals, obstacles, person_id_map = self._compute_scene_info(scene)
+            num_persons_by_frame = persons_mask_by_frame.sum(dim = 1, dtype=torch.int32)
 
-            num_persons_by_frame = persons_mask_by_frame.sum(dim = 1)
-
-            self.scene_info[scene_id] = SceneInfo(
+            self.scene_info[str(scene_index)] = SceneInfo(
                 pred_steps=pred_steps,
                 delta_time=delta_time,
                 f_step=f_step,
                 positions_by_frame=positions_by_frame,
                 velocities_by_frame=velocities_by_frame,
                 persons_mask_by_frame=persons_mask_by_frame,
+                num_persons_by_frame=num_persons_by_frame,
                 person_id_map=person_id_map,
                 goals=goals,
                 obstacles=obstacles,
+                batch_size=[]
             )
 
             trajectories = scene.frames.to_trajectories()
@@ -161,8 +163,9 @@ class TorchSceneDataset(torch.utils.data.Dataset):
                     end_frame = end_frame - frame_offset
                     start_frame = end_frame - pred_steps * f_step
 
-                    num_persons = num_persons_by_frame[start_frame:end_frame + 1:f_step]
-                    samples.append((person_id, scene_id, end_frame, num_persons))
+                    max_num_persons = num_persons_by_frame[start_frame:end_frame + 1:f_step].max()
+                    samples[samples_index] = [person_id, scene_index, end_frame, max_num_persons]
+                    samples_index += 1
                     if self.print_progress:
                         sample_pbar.update(1)
 
@@ -182,7 +185,8 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         method and passes them to the calling function to create a BatchedFrames instance.
         """
         batch_size = len(data)
-        first_scene_id = data[0][1]
+        first_scene_id = str(data[0][1])
+
         pred_steps = self.scene_info[first_scene_id].pred_steps
         delta_time = self.scene_info[first_scene_id].delta_time
         num_steps = pred_steps + 1
@@ -190,7 +194,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         person_ids = np.zeros((batch_size,), dtype=np.int16)
 
         max_persons_batch = max(1, max(sample[-1].max() for sample in data))
-        max_obstacles_batch = max(1, max(len(self.scene_info[sample[1]].obstacles) for sample in data))
+        max_obstacles_batch = max(1, max(len(self.scene_info[str(sample[1])].obstacles) for sample in data))
 
         batched_positions = torch.zeros((batch_size, num_steps, max_persons_batch, 2), dtype=self.dtype)
         batched_velocities = torch.zeros((batch_size, num_steps, max_persons_batch, 2), dtype=self.dtype)
@@ -207,29 +211,29 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         rows_indices = torch.arange(num_steps)  # allows to index multiple tensors at different places in one slice        
 
         for i, sample in enumerate(data):
-            person_id, scene_id, end_frame, num_persons = sample
+            person_id, scene_index, end_frame, max_persons = sample
 
-            scene = self.scene_info[scene_id]
+            scene = self.scene_info[str(scene_index)]
             person_ids[i] = person_id
             shifted_pid = person_id - 1
 
             f_step = scene.f_step
             start_frame = end_frame - pred_steps * f_step
 
-            max_persons = num_persons.max()
             num_obstacles = len(scene.obstacles)
             person_indices = scene.person_id_map[start_frame:end_frame + 1:f_step, shifted_pid]
+            last_person_indices = scene.num_persons_by_frame[start_frame:end_frame + 1:f_step] - 1
 
             batched_positions[i,:,:max_persons] = scene.positions_by_frame[start_frame:end_frame + 1:f_step,:max_persons]
             batched_velocities[i,:,:max_persons] = scene.velocities_by_frame[start_frame:end_frame + 1:f_step,:max_persons]
             batched_persons_mask[i,:,:max_persons] = scene.persons_mask_by_frame[start_frame:end_frame + 1:f_step,:max_persons]
 
             # inserts last persons positions and velocities, effectively deleting focus person from other persons' info
-            batched_positions[i,rows_indices,person_indices] = batched_positions[i,rows_indices,num_persons - 1]
-            batched_velocities[i,rows_indices,person_indices] = batched_velocities[i,rows_indices,num_persons - 1]
-            batched_persons_mask[i,rows_indices,num_persons - 1] = False
-            batched_positions[i,rows_indices,num_persons - 1] = 0
-            batched_velocities[i,rows_indices,num_persons - 1] = 0
+            batched_positions[i,rows_indices,person_indices] = batched_positions[i,rows_indices,last_person_indices]
+            batched_velocities[i,rows_indices,person_indices] = batched_velocities[i,rows_indices,last_person_indices]
+            batched_persons_mask[i,rows_indices,last_person_indices] = False
+            batched_positions[i,rows_indices,last_person_indices] = 0
+            batched_velocities[i,rows_indices,last_person_indices] = 0
 
             batched_obstacles[i,:,:num_obstacles] = scene.obstacles
             batched_obstacles_mask[i,:,:num_obstacles] = True    
@@ -282,7 +286,7 @@ class SceneBatchSampler(torch.utils.data.Sampler):
         samples = data_source.samples
         data = {}
         for i, sample in enumerate(samples):
-            scene_id = sample[1]
+            scene_id = str(sample[1])
             pred_steps = scene_info[scene_id].pred_steps
 
             if pred_steps in data:
@@ -301,8 +305,8 @@ class SceneBatchSampler(torch.utils.data.Sampler):
 
     def __iter__(self):
         """
-        Returns generator. If shuffle=True, shuffles samples of each bucket, divides into blocks of size batch_size and
-        finally shuffles batch_size blocks.
+        Returns generator. If self.shuffle=True, shuffles samples of each bucket, divides into blocks of size batch_size
+        and finally shuffles batch_size blocks.
         """
         if self.generator is None:
             seed = int(torch.empty((), dtype=torch.int64).random_().item())
@@ -311,13 +315,19 @@ class SceneBatchSampler(torch.utils.data.Sampler):
         else:
             generator = self.generator
 
-        batches = []
+        batches = np.zeros((self.__len__(), self.batch_size), dtype=np.int32)
+        idx = 0
         for pred_steps, samples in self.data.items():
             if self.shuffle:
                 perm = torch.randperm(len(samples), generator=generator).numpy()
                 samples = samples[perm]
-            for i in range(0, len(samples), self.batch_size):
-                batches.append(samples[i:i + self.batch_size].tolist())
+            n = len(samples) - len(samples) % self.batch_size
+            for i in range(0, n, self.batch_size):
+                batches[idx] = samples[i:i + self.batch_size]
+                idx += 1
+            if n < len(samples):
+                batches[idx, :len(samples) % self.batch_size] = samples[n:]
+                idx += 1
 
         if self.shuffle:
             for i in torch.randperm(len(batches), generator = generator).tolist():

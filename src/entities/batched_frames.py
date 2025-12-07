@@ -4,7 +4,7 @@ import numpy as np
 class BatchedFrames:
     def __init__(
         self,
-        person_ids: np.npdarray,
+        person_ids: np.ndarray,
         delta_time: float,
         pred_steps: int,
         focus_persons_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
@@ -21,18 +21,18 @@ class BatchedFrames:
         self.other_positions, self.other_velocities, self.other_mask = other_persons_data
         self.obstacles, self.obstacles_mask = obstacles_data
   
-    def to(self, device: torch.device):
-        self.delta_times = self.delta_times.to(device=device)
+    def to(self, device: torch.device, non_blocking: bool = False):
+        self.delta_times = self.delta_times.to(device=device, non_blocking=non_blocking)
 
-        self.person_positions = self.person_positions.to(device=device)
-        self.person_velocities = self.person_velocities.to(device=device)
-        self.person_goals = self.person_goals.to(device=device)
+        self.person_positions = self.person_positions.to(device=device, non_blocking=non_blocking)
+        self.person_velocities = self.person_velocities.to(device=device, non_blocking=non_blocking)
+        self.person_goals = self.person_goals.to(device=device, non_blocking=non_blocking)
 
-        self.other_positions = self.other_positions.to(device=device)
-        self.other_velocities = self.other_velocities.to(device=device)
-        self.other_mask = self.other_mask.to(device=device)
-        self.obstacles = self.obstacles.to(device=device)
-        self.obstacles_mask = self.obstacles_mask.to(device=device)
+        self.other_positions = self.other_positions.to(device=device, non_blocking=non_blocking)
+        self.other_velocities = self.other_velocities.to(device=device, non_blocking=non_blocking)
+        self.other_mask = self.other_mask.to(device=device, non_blocking=non_blocking)
+        self.obstacles = self.obstacles.to(device=device, non_blocking=non_blocking)
+        self.obstacles_mask = self.obstacles_mask.to(device=device, non_blocking=non_blocking)
 
         return self
     
