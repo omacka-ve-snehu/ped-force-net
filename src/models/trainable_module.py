@@ -33,7 +33,7 @@ class TrainableModule(torch.nn.Module):
         """
         self.optimizer = optimizer
         self.schedule = schedule
-        self.loss, self.loss_metric = loss, torchmetrics.MeanMetric()
+        self.loss, self.loss_metric = loss, torchmetrics.MeanMetric(nan_strategy='disable')
         self.metrics = torchmetrics.MetricCollection(metrics)
         self.logdir, self._writers = logdir, {}
         self.device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device)
@@ -71,12 +71,16 @@ class TrainableModule(torch.nn.Module):
             epoch_message = f"Epoch={epoch+1}/{epochs}"
             data_and_progress = self._tqdm(
                 dataloader, epoch_message, unit="batch", leave=False, disable=None if verbose == 2 else not verbose)
+
             for xs_tuple, ys in data_and_progress:
-                xs = BatchedFrames(*xs_tuple).to(self.device)
-                ys = ys.to(self.device)
+                xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
+                ys = ys.to(self.device, non_blocking=True)
                 logs = self.train_step(xs, ys)
                 message = [epoch_message] + [f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()]
                 data_and_progress.set_description(" ".join(message), refresh=False)
+
+            metrics_dict = self.metrics.compute()
+            logs |= {k: v.item() for k, v in metrics_dict.items()}
             if dev is not None:
                 logs |= {"dev_" + k: v for k, v in self.evaluate(dev, verbose=0).items()}
             for callback in callbacks:
@@ -99,9 +103,9 @@ class TrainableModule(torch.nn.Module):
             self.optimizer.step()
             self.schedule is not None and self.schedule.step()
             self.loss_metric.update(loss)
+            self.metrics.update(y_pred, ys)
             return {"loss": self.loss_metric.compute()} \
-                | ({"lr": self.schedule.get_last_lr()[0]} if self.schedule else {}) \
-                | self.compute_metrics(y_pred, ys, xs, training=True)
+                | ({"lr": self.schedule.get_last_lr()[0]} if self.schedule else {})
 
     def compute_loss(self, y_pred, y, xs):
         """Compute the loss of the model given the inputs, predictions, and target outputs."""        
@@ -122,8 +126,8 @@ class TrainableModule(torch.nn.Module):
         self.loss_metric.reset()
         self.metrics.reset()
         for xs_tuple, ys in dataloader:
-            xs = BatchedFrames(*xs_tuple).to(self.device)
-            ys = ys.to(self.device)
+            xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
+            ys = ys.to(self.device, non_blocking=True)
             logs = self.test_step(xs, ys)
         verbose and print("Evaluation", *[f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()])
         return logs
@@ -155,7 +159,7 @@ class TrainableModule(torch.nn.Module):
             xs_tuple = batch[0] if isinstance(batch, tuple) else batch
             xs = BatchedFrames(*xs_tuple)
             if device is not None:
-                xs = xs.to(device)
+                xs = xs.to(device, non_blocking=True)
             predictions.extend(self.predict_step(xs, as_numpy=as_numpy))
         return predictions
 
