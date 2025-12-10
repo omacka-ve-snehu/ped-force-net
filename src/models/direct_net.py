@@ -9,7 +9,8 @@ class DirectNet(BaseModel):
         interaction_fts_dim: int, 
         obstacle_fts_dim: int, 
         hidden_dims: list[int],
-        dropout: float
+        dropout: float,
+        torch_compile: bool = False
     ):
         super(DirectNet, self).__init__()
         self.individual_fts_dim = individual_fts_dim
@@ -26,6 +27,9 @@ class DirectNet(BaseModel):
         combined_input_dim = individual_fts_dim + 2 * hidden_dims[0]
         self.fcs_combined = self._build_mlp(combined_input_dim, hidden_dims[1:], dropout)
         self.output_layer = nn.Linear(hidden_dims[-1], self.output_dim)
+
+        if torch_compile:
+            self.forward_single = torch.compile(self.forward_single, dynamic=True)
 
     def forward_single(
         self, 

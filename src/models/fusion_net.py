@@ -9,7 +9,8 @@ class FusionNet(BaseModel):
         interaction_fts_dim: int, 
         obstacle_fts_dim: int, 
         hidden_dims: list[int],
-        dropout: float
+        dropout: float,
+        torch_compile: bool = False
     ):
         super(FusionNet, self).__init__()
         self.individual_fts_dim = individual_fts_dim
@@ -29,6 +30,9 @@ class FusionNet(BaseModel):
         self.fc_out_individual = nn.Linear(hidden_dims[-1], self.output_dim)
         self.fc_out_interaction = nn.Linear(hidden_dims[-1], self.output_dim)
         self.fc_out_obstacle = nn.Linear(hidden_dims[-1], self.output_dim)
+
+        if torch_compile:
+            self.forward_single = torch.compile(self.forward_single, dynamic=True)
 
     def forward_single(
         self, 

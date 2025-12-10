@@ -72,13 +72,17 @@ class TrainableModule(torch.nn.Module):
             data_and_progress = self._tqdm(
                 dataloader, epoch_message, unit="batch", leave=False, disable=None if verbose == 2 else not verbose)
 
-            for xs_tuple, ys in data_and_progress:
+            for step, (xs_tuple, ys) in enumerate(data_and_progress):
                 xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
                 ys = ys.to(self.device, non_blocking=True)
-                logs = self.train_step(xs, ys)
-                message = [epoch_message] + [f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()]
-                data_and_progress.set_description(" ".join(message), refresh=False)
+                if step%10 == 0:
+                    logs = self.train_step(xs, ys, return_logs=True)
+                    message = [epoch_message] + [f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()]
+                    data_and_progress.set_description(" ".join(message), refresh=False)
+                else:
+                    self.train_step(xs, ys)
 
+            logs = {"loss": self.loss_metric.compute()} | ({"lr": self.schedule.get_last_lr()[0]} if self.schedule else {})
             metrics_dict = self.metrics.compute()
             logs |= {k: v.item() for k, v in metrics_dict.items()}
             if dev is not None:
@@ -91,7 +95,7 @@ class TrainableModule(torch.nn.Module):
                               *[f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()])
         return logs
 
-    def train_step(self, xs, ys):
+    def train_step(self, xs, ys, return_logs: bool = False):
         """An overridable method performing a single training step.
 
         A dictionary with the loss and metrics should be returned."""
@@ -104,8 +108,10 @@ class TrainableModule(torch.nn.Module):
             self.schedule is not None and self.schedule.step()
             self.loss_metric.update(loss)
             self.metrics.update(y_pred, ys)
-            return {"loss": self.loss_metric.compute()} \
-                | ({"lr": self.schedule.get_last_lr()[0]} if self.schedule else {})
+            if return_logs:
+                return {"loss": self.loss_metric.compute()} \
+                        | ({"lr": self.schedule.get_last_lr()[0]} if self.schedule else {})
+            return None
 
     def compute_loss(self, y_pred, y, xs):
         """Compute the loss of the model given the inputs, predictions, and target outputs."""        

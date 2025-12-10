@@ -37,7 +37,9 @@ parser.add_argument("--seed", default=21, type=int, help="Random seed.")
 parser.add_argument("--device", default="cpu", type=str, help="Device to use (e.g., 'cpu', 'cuda').")
 parser.add_argument("--threads", default=torch.get_num_threads(), type=int, help="Maximum number of threads to use.")
 parser.add_argument("--redirect_output", action="store_true", help="Redirect stdout and stderr to a file if set.")
-parser.add_argument("--num_workers", required=False, type=int, default=0, help="Number of processes to use during data loading. (recommended 2)")
+parser.add_argument("--num_workers", required=False, type=int, default=0, help="Number of processes to use during data loading.")
+parser.add_argument("--prefetch_factor", required=False, type=int, default=None, help="Number of prefetched batches for dataloader.")
+parser.add_argument("--torch_compile", action="store_true", help="Use torch.compile to speed up the training.")
 
 def main(args: argparse.Namespace) -> None:
     if args.threads:
@@ -48,6 +50,11 @@ def main(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     if os.name == 'nt':
         torch.multiprocessing.set_start_method("spawn", force=True)
+    if args.torch_compile:
+        torch.set_float32_matmul_precision('high')
+
+    if not args.num_workers and args.prefetch_factor:
+        raise ValueError("num_workers have to be specified when prefetch_factor is given.")
     
     log_args = {
         k: v for k, v in vars(args).items() 
@@ -103,7 +110,8 @@ def main(args: argparse.Namespace) -> None:
             interaction_features_dim,
             obstacle_features_dim,
             args.hidden_dims,
-            args.dropout
+            args.dropout,
+            args.torch_compile
         )
     else:
         raise ValueError(f'No such model {args.model_type}')
@@ -123,6 +131,7 @@ def main(args: argparse.Namespace) -> None:
         epochs=args.epochs,
         metrics=metrics,
         num_workers=args.num_workers,
+        prefetch_factor=args.prefetch_factor
     )
 
 if __name__ == "__main__":
