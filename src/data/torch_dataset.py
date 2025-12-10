@@ -262,33 +262,32 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
 class SceneBatchSampler(torch.utils.data.Sampler):
     """
-    Batch sampler for TorchSceneDataset. Yields batches of indices of samples all with the same frame rate (prediction
-    steps).
+    Batch sampler for TorchSceneDataset. Yields batches of indices corresponding to samples all with the same frame rate.
     """
     def __init__(
         self,
         data_source: 'TorchSceneDataset',
         batch_size: int,
         shuffle: bool = False,
+        drop_last: bool = False,
         generator: torch.Generator = None
     ):
         self.batch_size = batch_size
         self.shuffle = shuffle
+        self.drop_last = drop_last
         self.generator = generator
-        self.data, self.len = self._compute_indices(data_source, batch_size)
+        self.data, self.len = self._compute_indices(data_source)
 
-    @staticmethod
-    def _compute_indices(data_source: 'TorchSceneDataset', batch_size: int):
+    def _compute_indices(self, data_source: 'TorchSceneDataset'):
         """
-        Divides sample indices into buckets based on their frame rate.
+        Divides sample indices into buckets based on scene frame rate.
         """
         scene_info = data_source.scene_info
         samples = data_source.samples
         data = {}
         for i, sample in enumerate(samples):
-            scene_id = str(sample[1])
-            pred_steps = scene_info[scene_id].pred_steps
-
+            scene_index = str(sample[1])
+            pred_steps = str(scene_info[scene_index].pred_steps)
             if pred_steps in data:
                 data[pred_steps].append(i)
             else:
@@ -296,28 +295,32 @@ class SceneBatchSampler(torch.utils.data.Sampler):
 
         total = 0
         for pred_steps, samples in data.items():
-            data[pred_steps] = np.array(samples, dtype=np.int64)
-            total += (len(samples) + batch_size - 1) // batch_size
-        return data, total
+            data[pred_steps] = np.array(samples, dtype=np.int32)
+            if not self.drop_last:
+                total += (len(samples) + self.batch_size - 1) // self.batch_size
+            else:
+                total += len(samples) // self.batch_size
+        tensor_data = TensorDict(data, batch_size=[])
+        return tensor_data, total
 
     def __len__(self):
         return self.len
 
     def __iter__(self):
         """
-        Returns generator. If self.shuffle=True, shuffles samples of each bucket, divides into blocks of size batch_size
-        and finally shuffles batch_size blocks.
+        Returns generator.
         """
         if self.generator is None:
-            seed = int(torch.empty((), dtype=torch.int64).random_().item())
+            seed = int(torch.empty((), dtype=torch.int32).random_().item())
             generator = torch.Generator()
             generator.manual_seed(seed)
         else:
             generator = self.generator
 
         batches = np.zeros((self.__len__(), self.batch_size), dtype=np.int32)
+        num_samples_per_batch = np.full((self.__len__()), self.batch_size, dtype=np.int32)
         idx = 0
-        for pred_steps, samples in self.data.items():
+        for samples in self.data.values():
             if self.shuffle:
                 perm = torch.randperm(len(samples), generator=generator).numpy()
                 samples = samples[perm]
@@ -325,13 +328,15 @@ class SceneBatchSampler(torch.utils.data.Sampler):
             for i in range(0, n, self.batch_size):
                 batches[idx] = samples[i:i + self.batch_size]
                 idx += 1
-            if n < len(samples):
-                batches[idx, :len(samples) % self.batch_size] = samples[n:]
+            if not self.drop_last:
+                rest = len(samples) % self.batch_size
+                batches[idx,:rest] = samples[n:]
+                num_samples_per_batch[idx] = rest
                 idx += 1
 
         if self.shuffle:
             for i in torch.randperm(len(batches), generator = generator).tolist():
-                yield batches[i]
+                yield batches[i,:num_samples_per_batch[i]]
         else:
             for i in range(len(batches)):
-                yield batches[i]
+                yield batches[i,:num_samples_per_batch[i]]
