@@ -3,7 +3,7 @@ import numpy as np
 import random
 import torch
 from data.scene_dataset import SceneDataset
-from data.julich_loader import JulichCaserneLoader, JulichHermesLoader
+from data.julich_dataset_loader import JulichDatasetLoader
 from models.predictor import Predictor
 from models.direct_net import DirectNet
 from models.fusion_net import FusionNet
@@ -25,29 +25,47 @@ def find_scenes(dataset_folder: str | Path):
         index[scene_name] = (dataset_name, filepath)
     return index
 
-def resolve_scenes(dataset_folder: str | Path, val_scene_names: list[str], train_scene_names: list[str] = None, exclude: bool = False):
+def dataset_index_from_scene_index(scene_index: dict):
+    dataset_index = {}
+    for scene_name, (dataset_name, filepath) in scene_index.items():
+        if dataset_name not in dataset_index:
+            dataset_index[dataset_name] = [(filepath, scene_name)]
+        else:
+            dataset_index[dataset_name].append((filepath, scene_name))
+    return dataset_index
+
+def resolve_scenes (dataset_folder: str | Path, val_scene_names: list[str], train_scene_names: list[str] = None, exclude: bool = False):
     dataset_folder = Path(dataset_folder)
     scene_index = find_scenes(dataset_folder)
+    val_scene_index = {}
 
     if not scene_index:
         raise ValueError(f"No .txt scenes found in {dataset_folder}")
 
     if not train_scene_names:
-        if not all(scene_name in scene_index for scene_name in val_scene_names):
-            raise ValueError(f"Scene {scene_name} not found in {dataset_folder}")
-        return scene_index
+        for scene_name in val_scene_names:
+            if scene_name not in scene_index:
+                raise ValueError(f"Scene {scene_name} not found in {dataset_folder}")
+        for scene_name in val_scene_names:
+            val_scene_index[scene_name] = scene_index.pop(scene_name)
+        return dataset_index_from_scene_index(scene_index), dataset_index_from_scene_index(val_scene_index)
 
-    resolved = {} if not exclude else scene_index
+    train_scene_index = {}
     for scene_name in train_scene_names + val_scene_names:
+        if scene_name in train_scene_names and scene_name in val_scene_names:
+            raise ValueError(f"Scene {scene_name} can't be in train and val scenes at the same time")
         if scene_name not in scene_index:
             raise ValueError(f"Scene {scene_name} not found in {dataset_folder}")
-        dataset_name, path = scene_index[scene_name]
-        if not exclude:
-            resolved[scene_name] = (dataset_name, path)
-        elif exclude and scene_name not in val_scene_names:
-            resolved.pop(scene_name)
+        if scene_name in val_scene_names:
+            val_scene_index[scene_name] = scene_index.pop(scene_name)
+        elif exclude:
+            scene_index.pop(scene_name)
+        elif not exclude and scene_name in train_scene_names:
+            train_scene_index[scene_name] = scene_index.pop(scene_name)
+    if exclude:
+        train_scene_index = scene_index
 
-    return resolved
+    return dataset_index_from_scene_index(train_scene_index), dataset_index_from_scene_index(val_scene_index)
                 
 
 def load_scene(dataset_folder: str | Path, scene_file: str, scene_name: str | None, fdm_win_size: int = 20):
@@ -72,17 +90,7 @@ def load_scene(dataset_folder: str | Path, scene_file: str, scene_name: str | No
     if not scene_name:
         scene_name = scene_path.stem  # filename without extension
 
-    dataset = None
-    dataset_name = dataset_folder.name
-    if dataset_name == 'julich_bottleneck_caserne':
-        dataset = SceneDataset.from_loaders([
-            JulichCaserneLoader([(str(scene_path), scene_name)])
-        ])
-    elif dataset_name == 'julich_hermes':
-        dataset = SceneDataset.from_loaders([
-            JulichHermesLoader([(str(scene_path), scene_name)])
-        ])
-    
+    dataset = SceneDataset.from_loaders([JulichDatasetLoader([(str(scene_path), scene_name)])])
     dataset = dataset.approximate_velocities(fdm_win_size, "backward")
     scene = next(iter(dataset.scenes.values()))
 

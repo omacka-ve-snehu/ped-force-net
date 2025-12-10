@@ -7,7 +7,7 @@ import sys
 import torch
 import numpy as np
 from data.scene_dataset import SceneDataset
-from data.julich_loader import JulichCaserneLoader, JulichHermesLoader
+from data.julich_dataset_loader import JulichDatasetLoader
 from models.direct_net import DirectNet
 from models.fusion_net import FusionNet
 from models.predictor import Predictor
@@ -29,8 +29,7 @@ parser.add_argument("--dataset_folder", type=str,
 parser.add_argument("--train_scenes", required=False, type=lambda x: x.strip('[]').split(','), 
                     help="Training scenes as a comma-separated list (e.g., b090,b100).")
 parser.add_argument('--exclude', action='store_true', help="Listed training scenes will be excluded")
-parser.add_argument("--val_scenes", type=lambda x: x.strip('[]').split(','), 
-                    default=["b160"],
+parser.add_argument("--val_scenes", required=False, type=lambda x: x.strip('[]').split(','),
                     help="Validation scenes as a comma-separated list (e.g., b160).")
 parser.add_argument("--fdm_win_size", required=False, type=int, default=20, help="Window size for FDM (Feature Descriptor Matrix).")
 parser.add_argument("--sampling_step", required=False, type=int, default=1, help="Sampling step size.")
@@ -47,6 +46,8 @@ def main(args: argparse.Namespace) -> None:
 
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
+    if os.name == 'nt':
+        torch.multiprocessing.set_start_method("spawn", force=True)
     
     log_args = {
         k: v for k, v in vars(args).items() 
@@ -69,26 +70,17 @@ def main(args: argparse.Namespace) -> None:
         sys.stdout = open(log_file_path, "w")
         sys.stderr = sys.stdout
 
-    resolved_scenes = resolve_scenes(args.dataset_folder, args.val_scenes, args.train_scenes, args.exclude)
+    train_dataset_index, val_dataset_index = resolve_scenes(args.dataset_folder, args.val_scenes, args.train_scenes, args.exclude)
 
-    train_caserne_loader = JulichCaserneLoader()
-    train_hermes_loader = JulichHermesLoader()
-    val_caserne_loader = JulichCaserneLoader()
-    val_hermes_loader = JulichHermesLoader()
-    for scene_name, (dataset_name, path) in resolved_scenes.items():
-        if scene_name in args.val_scenes:
-            if dataset_name == 'julich_bottleneck_caserne':
-                val_caserne_loader.add((path, scene_name))
-            elif dataset_name == 'julich_hermes':
-                val_hermes_loader.add((path, scene_name))
-        else:
-            if dataset_name == 'julich_bottleneck_caserne':
-                train_caserne_loader.add((path, scene_name))
-            elif dataset_name == 'julich_hermes':
-                train_hermes_loader.add((path, scene_name))
+    train_loaders = []
+    val_loaders = []
+    for dataset_name, scenes in train_dataset_index.items():
+        train_loaders.append(JulichDatasetLoader(scenes, dataset_name))
+    for dataset_name, scenes in val_dataset_index.items():
+        val_loaders.append(JulichDatasetLoader(scenes, dataset_name))
 
-    train_dataset = SceneDataset.from_loaders([train_caserne_loader, train_hermes_loader]) #JulichCaserneLoader(train_paths_names), JulichHermesLoader()
-    val_dataset = SceneDataset.from_loaders([val_caserne_loader, val_hermes_loader])
+    train_dataset = SceneDataset.from_loaders(train_loaders)
+    val_dataset = SceneDataset.from_loaders(val_loaders)
 
     train_dataset = train_dataset.approximate_velocities(args.fdm_win_size, "backward")
     val_dataset = val_dataset.approximate_velocities(args.fdm_win_size, "backward")
@@ -121,7 +113,7 @@ def main(args: argparse.Namespace) -> None:
         model=model,
         device=args.device,
         batch_size=args.batch_size,
-        logdir_path=args.logdir,
+        logdir_path=args.logdir
     )
     predictor.train(
         train_dataset.scenes,
