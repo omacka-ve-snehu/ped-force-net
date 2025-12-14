@@ -7,14 +7,14 @@ https://github.com/koutefra/ped-force-net
 ## Training
 Train either the **DirectForceNet** or **ForceFusionNet** model. 
 When training, you can specify the folder from which the scenes should be taken, as well as which scenes
-should be excluded with flag --exclude.
+should be excluded with flag _--exclude_. Prediction steps replaced with prediction horizon (in seconds).
 
 ```bash
 python src/train.py \
   --model_type fusion_net \
   --batch_size 64 \
   --epochs 5 \
-  --pred_steps 32 \
+  --pred_horizon 2.56 \
   --dataset_folder ./data/datasets \
   --device cuda
 ```
