@@ -68,14 +68,14 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
         max_persons = max(len(frame.persons) for frame in scene.frames.values())    # maximum number of persons in any given frame
         max_person_id = max(person_id for frame in scene.frames.values() for person_id in frame.persons.keys())
-        # (could add minimum person id for offset computation as well, right now expecting pid to start at 1)
+        # (could add minimum person id for offset computation as well, right now expecting pid to start at 0)
 
         positions_by_frame = np.zeros((num_frames, max_persons, 2), dtype=np.float32)
         velocities_by_frame = np.zeros((num_frames, max_persons, 2), dtype=np.float32)
         persons_mask_by_frame = np.zeros((num_frames, max_persons), dtype=bool)
 
         person_id_map = -np.ones((num_frames, max_person_id + 1), dtype=np.int32)
-        goals = np.zeros((max_person_id + 1, 2), dtype=np.float32)
+        goals = np.zeros((max_person_id + 1, 2, 2), dtype=np.float32)
 
         for frame_id in frame_ids:
             frame_index = frame_id - frame_offset
@@ -83,7 +83,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             frame = scene.frames[frame_id]
 
             for person_id, person in frame.persons.items():
-                goals[person_id] = torch.from_numpy(person.goal.np_array)
+                goals[person_id] = np.stack((person.goal.p1.np_array, person.goal.p2.np_array))
                 if person.velocity is not None:
                     person_id_map[frame_index, person_id] = next_index
                     positions_by_frame[frame_index, next_index] = person.position.np_array
@@ -200,7 +200,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
         person_ids = np.zeros((batch_size,), dtype=np.int16)
 
-        max_persons_batch = max(1, max(sample[-1].max() for sample in data))
+        max_persons_batch = max(1, max(sample[3] for sample in data))
         max_obstacles_batch = max(1, max(len(self.scene_info[str(sample[1])].obstacles) for sample in data))
 
         batched_positions = torch.zeros((batch_size, num_steps, max_persons_batch, 2), dtype=self.dtype)
@@ -211,7 +211,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
         focus_positions = torch.zeros((batch_size, 2), dtype=self.dtype)
         focus_velocities = torch.zeros((batch_size, 2), dtype=self.dtype)
-        focus_goals = torch.zeros((batch_size, 2), dtype=self.dtype)
+        focus_goals = torch.zeros((batch_size, 2, 2), dtype=self.dtype)
 
         gt_next_positions = torch.zeros((batch_size, pred_steps, 2), dtype=self.dtype) if pred_steps > 0 else None
 
@@ -272,7 +272,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
             focus_positions = torch.einsum('bxy,by->bx', r_mat, focus_positions)
             focus_velocities = torch.einsum('bxy,by->bx', r_mat, focus_velocities)
-            focus_goals = torch.einsum('bxy,by->bx', r_mat, focus_goals)
+            focus_goals = torch.einsum('bxy,biy->bix', r_mat, focus_goals)
 
             if gt_next_positions is not None:
                 gt_next_positions = torch.einsum('bxy,bty->btx', r_mat, gt_next_positions).contiguous()

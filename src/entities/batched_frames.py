@@ -20,7 +20,7 @@ class BatchedFrames:
         self.person_positions, self.person_velocities, self.person_goals = focus_persons_data
         self.other_positions, self.other_velocities, self.other_mask = other_persons_data
         self.obstacles, self.obstacles_mask = obstacles_data
-  
+
     def to(self, device: torch.device, non_blocking: bool = False):
         self.delta_times = self.delta_times.to(device=device, non_blocking=non_blocking)
 
@@ -48,11 +48,21 @@ class BatchedFrames:
     def compute_individual_features(
         person_positions: torch.Tensor,  # (batch_size, 2)
         person_velocities: torch.Tensor,  # (batch_size, 2)
-        person_goals: torch.Tensor,  # (batch_size, 2)
+        person_goals: torch.Tensor,  # (batch_size, 2, 2)
         epsilon: float,
         return_positions: bool = False
     ) -> torch.Tensor:
-        diffs_to_goal = person_goals - person_positions
+        p1 = person_goals[:, 0]
+        p2 = person_goals[:, 1]
+        p1_to_p2 = p2 - p1
+
+        p1_to_person = person_positions - p1  # (batch_size, 2)
+        line_lengths_sq = torch.sum(p1_to_p2 ** 2, dim=1, keepdim=True)  # (batch_size, 1)
+        projections = torch.sum(p1_to_person * p1_to_p2, dim=1, keepdim=True) / (line_lengths_sq + epsilon)
+        projections = torch.clamp(projections, min=0, max=1)  # Clamp to segment [0, 1]
+        closest_points = p1 + projections * p1_to_p2  # (batch_size, 2)
+
+        diffs_to_goal = closest_points - person_positions
         dists_to_goal = torch.norm(diffs_to_goal, dim=1, keepdim=True)  # (batch_size, 1)
         directions = diffs_to_goal / (dists_to_goal + epsilon)  # (batch_size, 2)
         vel_towards_goal = torch.sum(person_velocities * directions, dim=1, keepdim=True)  # (batch_size, 1)
@@ -96,7 +106,7 @@ class BatchedFrames:
         diffs = (other_positions - person_positions[:, None, :]) # (batch_size, M, 2)
         distances = torch.norm(diffs, dim=2, keepdim=True)  # (batch_size, M, 1)
         directions = diffs / (distances + epsilon)  # (batch_size, M, 2)
-        vel_diffs = (other_velocities - person_velocities[:, None, :])
+        vel_diffs = (other_velocities - person_velocities[:, None, :])  # (batch_size, M, 2)
         relative_velocities = torch.norm(vel_diffs, dim=2, keepdim=True)  # (batch_size, M, 1)
         alignments = torch.sum(person_velocities[:, None, :] * directions, dim=2, keepdim=True)  # (batch_size, M, 1)
         interaction_features = torch.cat((
@@ -136,7 +146,7 @@ class BatchedFrames:
         # Combine p1, p2, and closest_points into a single tensor
         all_points = torch.stack([closest_points, p1, p2], dim=2)  # (batch_size, n_line_obstacles, 3, 2)
         person_positions_expanded = person_positions[:, None, None, :]  # (batch_size, 1, 1, 2)
-        diffs = (all_points - person_positions_expanded)  # (batch_size, n_line_obstacles, 3, 2)
+        diffs = all_points - person_positions_expanded  # (batch_size, n_line_obstacles, 3, 2)
         dists = torch.norm(diffs, dim=3, keepdim=True)  # (batch_size, n_line_obstacles, 3, 1)
         directions = diffs / (dists + epsilon)  # (batch_size, n_line_obstacles, 3, 2)
 

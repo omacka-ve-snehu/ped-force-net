@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from entities.vector2d import Point2D, Velocity, Acceleration
+from entities.vector2d import Point2D, Line2D, Velocity, Acceleration
 from entities.vector2d import kinematic_equation, ForceDecomposition
 from typing import Optional, Callable
 
@@ -7,7 +7,7 @@ from typing import Optional, Callable
 class Person:
     id: int
     position: Point2D
-    goal: Point2D
+    goal: Line2D
     velocity: Optional[Velocity] = None
     acceleration: Optional[Acceleration] = None
     forces: Optional[ForceDecomposition] = None

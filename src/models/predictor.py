@@ -53,6 +53,7 @@ class Predictor:
             data_source=eval_dataset,
             batch_size=self.batch_size
         )
+
         train_loader = torch.utils.data.DataLoader(
             train_dataset,
             num_workers=num_workers,

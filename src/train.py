@@ -38,7 +38,7 @@ parser.add_argument("--device", default="cpu", type=str, help="Device to use (e.
 parser.add_argument("--threads", default=torch.get_num_threads(), type=int, help="Maximum number of threads to use.")
 parser.add_argument("--redirect_output", action="store_true", help="Redirect stdout and stderr to a file if set.")
 parser.add_argument("--num_workers", required=False, type=int, default=0, help="Number of processes to use during data loading.")
-parser.add_argument("--prefetch_factor", required=False, type=int, default=None, help="Number of prefetched batches for dataloader.")
+parser.add_argument("--prefetch_factor", required=False, type=int, help="Number of prefetched batches for dataloader.")
 parser.add_argument("--data_augmentation", required=False, type=int, default=0,
                     help="Creates random rotation of samples during training, accepts integer values: \
                         0 - no rotation, 1 - randomly rotates original data, 2 = creates two random rotations for each sample, etc.")

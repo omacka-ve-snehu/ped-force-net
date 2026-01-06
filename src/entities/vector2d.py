@@ -231,3 +231,20 @@ class ForceDecomposition:
             repulsive_obs=Acceleration.load(data["repulsive_obs"]),
             repulsive_agents=Acceleration.load(data["repulsive_agents"])
         )
+
+@dataclass(frozen=True)
+class Line2D:
+    p1: Point2D
+    p2: Point2D
+
+    def dist(self, p: Point2D) -> float:
+        if self.p1 == self.p2:
+            return (p - self.p1).magnitude()
+        p1_to_p2 = self.p2 - self.p1
+        p1_to_p = p - self.p1
+        line_length_sq = np.sum(p1_to_p2.np_array ** 2)
+        projection = p1_to_p.dot(p1_to_p2) / line_length_sq
+        projection = max(0, min(1, projection))
+        closest_point = self.p1 + p1_to_p2 * projection
+
+        return (p - closest_point).magnitude()
