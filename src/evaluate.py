@@ -54,7 +54,7 @@ def main(args):
         scene = scene.simulate(
             predict_acc_func=predictor.predict,
             total_steps=args.simulation_steps,
-            x_threshold=scene.bounding_box[1][0] - args.x_goal_offset,
+            goal_radius=args.goal_radius,
         )
 
     # ------------------ EVALUATION ------------------
@@ -90,7 +90,7 @@ if __name__ == "__main__":
     parser.add_argument("--simulation_steps", type=int, default=5000)
     parser.add_argument("--flow_rect", type=float, nargs=4, default=None)
     parser.add_argument("--flow_axis", type=float, nargs=2, default=[1.0, 0.0])
-    parser.add_argument("--x_goal_offset", type=float, default=1.0)
+    parser.add_argument("--goal_radius", type=float, default=1.0)
     parser.add_argument("--device", default="cpu", type=str)
     parser.add_argument("--seed", type=int, default=21)
     parser.add_argument("--out_dir", type=str, default="./results")

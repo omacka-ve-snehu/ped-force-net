@@ -69,7 +69,7 @@ class Scene:
         self,
         predict_acc_func: Callable[[Frame], dict[int, Acceleration]],
         total_steps: int,
-        x_threshold: float,
+        goal_radius: float,
         prohibited_pids: Optional[list[int]] = None
     ) -> "Scene":
         frame_numbers = list(self.frames.keys())
@@ -87,7 +87,7 @@ class Scene:
             resulting_frames[-1] = frame  # resave the currect frame enriched with the accelerations
 
             next_frame = frame.apply_kinematic_equation(delta_time, self.frame_step)
-            finished_person_ids.update(next_frame.get_person_ids_ahead_of_x(x_threshold))
+            finished_person_ids.update(next_frame.get_person_ids_at_goal(goal_radius))
             finished_person_ids.update(next_frame.get_person_ids_outside(self.bounding_box))
 
             # add new persons from the original scene if available

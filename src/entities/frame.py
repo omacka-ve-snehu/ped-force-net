@@ -39,7 +39,7 @@ class Frame:
         return [
             pid 
             for pid, person in self.persons.items() 
-            if person.position.is_within(person.goal - goal_radius, person.goal + goal_radius)
+            if person.goal.dist(person.position) < goal_radius
         ]
 
     def get_person_ids_ahead_of_x(self, x: float) -> list[int]:

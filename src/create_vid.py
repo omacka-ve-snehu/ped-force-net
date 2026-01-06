@@ -24,7 +24,7 @@ def main(args):
         scene = scene.simulate(
             predict_acc_func=predictor.predict,
             total_steps=args.simulation_steps,
-            x_threshold=scene.bounding_box[1][0] - args.x_goal_offset,
+            goal_radius=args.goal_radius,
         )
     else:
         print(f"[INFO] Using ground truth data (first {args.simulation_steps} frames).")
@@ -61,12 +61,12 @@ if __name__ == "__main__":
     parser.add_argument("--fdm_win_size", default=20, type=int)
     parser.add_argument("--simulation_steps", default=300, type=int)
     parser.add_argument("--time_scale", default=1.0, type=float)
-    parser.add_argument("--x_goal_offset", type=float, default=1.0)
+    parser.add_argument("--goal_radius", type=float, default=1.0)
     parser.add_argument("--create_plot_only", action="store_true")
     parser.add_argument("--draw_person_ids", action="store_true")
     parser.add_argument("--seed", default=21, type=int)
     parser.add_argument("--device", default="cpu", type=str)
-    parser.add_argument("--out_dir", type=str, default="./results")
+    parser.add_argument("--out_dir", default="./results", type=str,)
     parser.add_argument("--rotate", default = 0, type=float)
 
 
