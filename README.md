@@ -28,6 +28,13 @@ python src/train.py \
 * **fusion_net_03**
     - same as fusion_net_02 with pred_horizon = 1.96 seconds
 * **fusion_net_04**
-    - trained on both the Caserne and the Hermes datasets
+    - trained on both Caserne and Hermes datasets
     - parameters taken from the paper, but prediction horizon was set to 2.56 seconds
     - weights of epoch 5
+* **fusion_net_05**
+    - trained on the Caserne dataset
+    - prediction horizon set to 2.56 seconds with data augmentation (trajectory rotation)
+* **fusion_net_06**
+    - trained on Caserne and Hermes datasets (excluding newly added bo scenes)
+    - prediction horizon set to 2.56 seconds with data augmentation
+    - weights of epoch 4
