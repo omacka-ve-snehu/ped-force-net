@@ -130,17 +130,28 @@ class VideoMaker:
 
         # Draw the goal as a rectangle if it exists
         if person.goal:
-            scaled_goal_position = (person.goal - min_pos) * spatial_scale
-            pygame.draw.rect(
-                screen,
-                color,
-                pygame.Rect(
-                    scaled_goal_position.x - self.circle_radius / 2,
-                    scaled_goal_position.y - self.circle_radius / 2,
-                    self.circle_radius,
-                    self.circle_radius
+            if person.goal.p1 == person.goal.p2:
+                scaled_goal_position = (person.goal.p1 - min_pos) * spatial_scale
+                pygame.draw.rect(
+                    screen,
+                    color,
+                    pygame.Rect(
+                        scaled_goal_position.x - self.circle_radius / 2,
+                        scaled_goal_position.y - self.circle_radius / 2,
+                        self.circle_radius,
+                        self.circle_radius
+                    )
                 )
-            )
+            else:
+                scaled_start_point = (person.goal.p1 - min_pos) * spatial_scale
+                scaled_end_point = (person.goal.p2 - min_pos) * spatial_scale
+                pygame.draw.line(
+                    screen,
+                    color,
+                    scaled_start_point,
+                    scaled_end_point,
+                    width=self.circle_radius
+                )
 
         vectors = [
             (person.velocity * spatial_scale if person.velocity else None, self.velocity_color),
@@ -231,6 +242,8 @@ class VideoMaker:
 
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
+                    if self.output_dir_frames:
+                        shutil.rmtree(self.output_dir_frames)
                     pygame.quit()
                     sys.exit()
 
