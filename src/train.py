@@ -25,7 +25,7 @@ parser.add_argument("--pred_horizon", required=True, type=float, default=0.5, he
 parser.add_argument("--dropout", required=False, type=float, default=0.0, help="Dropout rate for the model.")
 parser.add_argument("--dataset_folder", type=str,
                     default="./data/datasets/julich_bottleneck_caserne",                    
-                    help="Path to the dataset folder.")
+                    help="Training scenes as a comma-separated list (e.g., b090,b100) or a regular expression (eg., b.*).")
 parser.add_argument("--train_scenes", required=False, type=lambda x: x.strip('[]').split(','), 
                     help="Training scenes as a comma-separated list (e.g., b090,b100).")
 parser.add_argument('--exclude', action='store_true', help="Listed training scenes will be excluded")

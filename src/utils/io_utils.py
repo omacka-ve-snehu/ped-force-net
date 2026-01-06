@@ -2,6 +2,7 @@ from pathlib import Path
 import numpy as np
 import random
 import torch
+import re
 from data.scene_dataset import SceneDataset
 from data.julich_dataset_loader import JulichDatasetLoader
 from models.predictor import Predictor
@@ -37,31 +38,31 @@ def dataset_index_from_scene_index(scene_index: dict):
 def resolve_scenes (dataset_folder: str | Path, val_scene_names: list[str], train_scene_names: list[str] = None, exclude: bool = False):
     dataset_folder = Path(dataset_folder)
     scene_index = find_scenes(dataset_folder)
-    val_scene_index = {}
 
     if not scene_index:
         raise ValueError(f"No .txt scenes found in {dataset_folder}")
 
+    val_scene_index = {}
+    for scene_name in val_scene_names:
+        if scene_name not in scene_index:
+            raise ValueError(f"Validation scene {scene_name} not found in {dataset_folder}")
+        val_scene_index[scene_name] = scene_index.pop(scene_name)
+
     if not train_scene_names:
-        for scene_name in val_scene_names:
-            if scene_name not in scene_index:
-                raise ValueError(f"Scene {scene_name} not found in {dataset_folder}")
-        for scene_name in val_scene_names:
-            val_scene_index[scene_name] = scene_index.pop(scene_name)
         return dataset_index_from_scene_index(scene_index), dataset_index_from_scene_index(val_scene_index)
 
+    train_patterns = [re.compile(p) if isinstance(p, str) else p for p in train_scene_names]
+
     train_scene_index = {}
-    for scene_name in train_scene_names + val_scene_names:
-        if scene_name in train_scene_names and scene_name in val_scene_names:
-            raise ValueError(f"Scene {scene_name} can't be in train and val scenes at the same time")
-        if scene_name not in scene_index:
-            raise ValueError(f"Scene {scene_name} not found in {dataset_folder}")
-        if scene_name in val_scene_names:
-            val_scene_index[scene_name] = scene_index.pop(scene_name)
-        elif exclude:
-            scene_index.pop(scene_name)
-        elif not exclude and scene_name in train_scene_names:
-            train_scene_index[scene_name] = scene_index.pop(scene_name)
+    remaining_scenes = list(scene_index.keys())
+    for scene_name in remaining_scenes:
+        match = any(p.fullmatch(scene_name) for p in train_patterns)
+        if match:
+            if exclude:
+                scene_index.pop(scene_name)
+            else:
+                train_scene_index[scene_name] = scene_index.pop(scene_name)
+
     if exclude:
         train_scene_index = scene_index
 
