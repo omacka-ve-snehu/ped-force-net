@@ -21,14 +21,13 @@ parser.add_argument("--epochs", required=True, type=int, default=5, help="Number
 parser.add_argument("--lr", "--learning_rate", required=False, type=float, default=1e-3, help="Learning rate for the optimizer.")
 parser.add_argument("--hidden_dims", required=False, type=lambda x: list(map(int, x.split(','))), default=[512, 512, 256],
                     help="Hidden layer dimensions as a comma-separated list (e.g., 512,512,256).")
-parser.add_argument("--pred_horizon", required=True, type=float, default=0.5, help="Number of prediction steps.")
+parser.add_argument("--pred_horizon", required=True, type=float, default=0.5, help="Duration of the prediction horizon in seconds.")
 parser.add_argument("--dropout", required=False, type=float, default=0.0, help="Dropout rate for the model.")
-parser.add_argument("--dataset_folder", type=str,
-                    default="./data/datasets/julich_bottleneck_caserne",                    
+parser.add_argument("--dataset_folder", type=str, default="./data/datasets/julich_bottleneck_caserne",
+                    help="Path to the dataset folder.")
+parser.add_argument("--train_scenes", required=False, type=lambda x: x.strip('[]').split(','),
                     help="Training scenes as a comma-separated list (e.g., b090,b100) or a regular expression (eg., b.*).")
-parser.add_argument("--train_scenes", required=False, type=lambda x: x.strip('[]').split(','), 
-                    help="Training scenes as a comma-separated list (e.g., b090,b100).")
-parser.add_argument('--exclude', action='store_true', help="Listed training scenes will be excluded")
+parser.add_argument("--exclude", action='store_true', help="Listed training scenes will be excluded")
 parser.add_argument("--val_scenes", required=False, type=lambda x: x.strip('[]').split(','),
                     help="Validation scenes as a comma-separated list (e.g., b160).")
 parser.add_argument("--fdm_win_size", required=False, type=int, default=20, help="Window size for FDM (Feature Descriptor Matrix).")
