@@ -104,7 +104,7 @@ def main(args: argparse.Namespace) -> None:
     }
 
     if args.model_type == 'direct_net' or args.model_type == 'fusion_net':
-        individual_features_dim = 6
+        individual_features_dim = 5
         interaction_features_dim = 5
         obstacle_features_dim = 9
         model_class = DirectNet if args.model_type == 'direct_net' else FusionNet

@@ -69,7 +69,7 @@ class BatchedFrames:
         if return_positions:
             features = torch.cat((
                 person_velocities,  # Velocity components (batch_size, 2)
-                dists_to_goal,      # Distance to goal (batch_size, 1)
+                #dists_to_goal,      # Distance to goal (batch_size, 1)
                 directions,         # Direction to goal components (batch_size, 2)
                 vel_towards_goal,    # Velocity towards goal (batch_size, 1)
                 person_positions
@@ -77,7 +77,7 @@ class BatchedFrames:
         else:
             features = torch.cat((
                 person_velocities,  # Velocity components (batch_size, 2)
-                dists_to_goal,      # Distance to goal (batch_size, 1)
+                #dists_to_goal,      # Distance to goal (batch_size, 1)
                 directions,         # Direction to goal components (batch_size, 2)
                 vel_towards_goal,    # Velocity towards goal (batch_size, 1)
             ), dim=1)  # Shape: (batch_size, 6)
