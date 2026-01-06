@@ -96,6 +96,9 @@ class Point2D:
     def angle(self) -> float:
         return float(np.arctan2(self.np_array[1], self.np_array[0]))
 
+    def rotate(self, angle: float) -> "Point2D":
+        return self.__class__(self.x * np.cos(angle) - self.y * np.sin(angle), self.x * np.sin(angle) + self.y * np.cos(angle))
+
     def clamp(self, max_magnitude: float) -> "Point2D":
         mag = self.magnitude()
         if mag > max_magnitude:

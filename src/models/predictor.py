@@ -32,6 +32,7 @@ class Predictor:
         pred_horizon: float,
         learning_rate: float,
         epochs: int,
+        rotation_augmentation: int,
         loss: str = "mse",
         metrics: dict = {},
         num_workers: int = 0,
@@ -40,7 +41,7 @@ class Predictor:
         if loss != "mse":
             raise ValueError(f"Loss {loss} not supported")
 
-        train_dataset = TorchSceneDataset(train_data, pred_horizon, dtype=self.dtype)
+        train_dataset = TorchSceneDataset(train_data, pred_horizon, dtype=self.dtype, rotation_augmentation=rotation_augmentation)
         eval_dataset = TorchSceneDataset(val_data, pred_horizon, dtype=self.dtype)
 
         train_sampler = SceneBatchSampler(

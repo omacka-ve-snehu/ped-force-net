@@ -119,15 +119,15 @@ class BatchedFrames:
     @staticmethod
     def compute_obstacle_features(
         person_positions: torch.Tensor,  # (batch_size, 2)
-        line_obstacles: torch.Tensor,  # (batch_size, n_line_obstacles, 4)
+        line_obstacles: torch.Tensor,  # (batch_size, n_line_obstacles, 2, 2)
         epsilon: float
     ) -> torch.Tensor:
-        p1 = line_obstacles[:, :, :2]  # (batch_size, n_line_obstacles, 2)
-        p2 = line_obstacles[:, :, 2:]  # (batch_size, n_line_obstacles, 2)
+        p1 = line_obstacles[:, :, 0]  # (batch_size, n_line_obstacles, 2)
+        p2 = line_obstacles[:, :, 1]  # (batch_size, n_line_obstacles, 2)
         p1_to_p2 = p2 - p1  # (batch_size, n_line_obstacles, 2)
 
         # Compute projections of the person onto the line segment
-        p1_to_person = (person_positions[:, None, :] - p1)  # (batch_size, n_line_obstacles, 2)
+        p1_to_person = person_positions[:, None, :] - p1  # (batch_size, n_line_obstacles, 2)
         line_lengths_sq = torch.sum(p1_to_p2**2, dim=2, keepdim=True)  # (batch_size, n_line_obstacles, 1)
         projections = torch.sum(p1_to_person * p1_to_p2, dim=2, keepdim=True) / (line_lengths_sq + epsilon)
         projections = torch.clamp(projections, min=0, max=1)  # Clamp to segment [0, 1]
@@ -184,11 +184,11 @@ class BatchedFrames:
         )
         obstacle_features = self.compute_obstacle_features(
             self.person_positions,
-            self.obstacles[:,self.step,:,:],
+            self.obstacles,
             self.epsilon
         )
         interaction = (interaction_features, self.other_mask[:,self.step,:])
-        obstacle = (obstacle_features, self.obstacles_mask[:,self.step,:])
+        obstacle = (obstacle_features, self.obstacles_mask)
         return individual_features, interaction, obstacle
 
     def get_delta_times(self) -> torch.Tensor:

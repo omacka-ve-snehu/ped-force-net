@@ -9,7 +9,7 @@ def main(args):
     set_seed(args.seed)
 
     # ------------------ SCENE ------------------
-    scene, _ = load_scene(args.dataset_folder, args.scene_file, args.scene_name, args.fdm_win_size)
+    scene, _ = load_scene(args.dataset_folder, args.scene_file, args.scene_name, args.fdm_win_size, args.rotate)
     scene_name = scene.id
 
     # ------------------ OUTPUT DIRECTORY ------------------
@@ -67,5 +67,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", default=21, type=int)
     parser.add_argument("--device", default="cpu", type=str)
     parser.add_argument("--out_dir", type=str, default="./results")
+    parser.add_argument("--rotate", default = 0, type=float)
+
 
     main(parser.parse_args())

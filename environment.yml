@@ -12,6 +12,7 @@ dependencies:
   - torchvision
   - torchmetrics
   - tensordict
+  - opt-einsum
   - numpy
   - matplotlib
   - pandas

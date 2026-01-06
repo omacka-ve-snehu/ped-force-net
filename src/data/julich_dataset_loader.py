@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 from data.base_loader import BaseLoader
 from entities.vector2d import Point2D
@@ -10,10 +11,11 @@ from entities.frame import Frames, Trajectories, Trajectory
 from tqdm import tqdm
 
 class JulichDatasetLoader(BaseLoader):
-    def __init__(self, paths_and_names = None, dataset_name: str = ""):
+    def __init__(self, paths_and_names = None, dataset_name: str = "", rotate: float = 0.0):
         self.paths_and_names = paths_and_names
         self.dataset_name = dataset_name
         self.scene_metadata = {}
+        self.rotate = rotate * math.pi / 180
         if paths_and_names:
             path, _ = paths_and_names[0]
             dataset_path = Path(path).parent
@@ -58,10 +60,16 @@ class JulichDatasetLoader(BaseLoader):
         return Point2D(float(coords[1]), float(coords[0]))
 
     @staticmethod
-    def parse_bounding_box(bounding_box_str: str) -> tuple[Point2D, Point2D]:
+    def parse_bounding_box(bounding_box_str: str, rotate: float) -> tuple[Point2D, Point2D]:
         points = bounding_box_str.strip("()").split("), (")
-        return (JulichDatasetLoader.parse_point_string(points[0]),
-                JulichDatasetLoader.parse_point_string(points[1]))
+        p1 = JulichDatasetLoader.parse_point_string(points[0])
+        p2 = JulichDatasetLoader.parse_point_string(points[1])
+        p3 = Point2D(p1.x, p2.y).rotate(rotate)
+        p4 = Point2D(p2.x, p1.y).rotate(rotate)
+        p1 = p1.rotate(rotate)
+        p2 = p2.rotate(rotate)
+        return (Point2D(min(p1.x, p2.x, p3.x, p4.x), min(p1.y, p2.y, p3.y, p4.y)),
+                Point2D(max(p1.x, p2.x, p3.x, p4.x), max(p1.y, p2.y, p3.y, p4.y)))
 
     @staticmethod
     def parse_polygon_string(polygon_str: str) -> list[list[Point2D]]:
@@ -78,7 +86,8 @@ class JulichDatasetLoader(BaseLoader):
             path: str,
             boundaries: list[list[Point2D]],
             goal: Point2D,
-            scale_conversion: float
+            scale_conversion: float,
+            rotate: float
     ) -> Frames:
         parsed_file = JulichDatasetLoader.parse_file(path)
 
@@ -86,14 +95,14 @@ class JulichDatasetLoader(BaseLoader):
         for person_id, frame_number, x, y in parsed_file:
             trajectories_raw[person_id][frame_number] = Person(
                 id=person_id,
-                position=Point2D(x=x * scale_conversion, y=y * scale_conversion),
-                goal=goal
+                position=Point2D(x=x * scale_conversion, y=y * scale_conversion).rotate(rotate),
+                goal=goal.rotate(rotate)
             )
         trajectories = Trajectories({k: Trajectory(person_id=k, records=v) for k, v in trajectories_raw.items()})
         frame_numbers = list(sorted(set([f_num for t in trajectories.values() for f_num in t.records.keys()])))
 
         obstacles = [
-            LineObstacle(p1=obstacle[i], p2=obstacle[i + 1])
+            LineObstacle(p1=obstacle[i].rotate(rotate), p2=obstacle[i + 1].rotate(rotate))
             for obstacle in boundaries
             for i in range(len(obstacle) - 1)
         ]
@@ -110,15 +119,17 @@ class JulichDatasetLoader(BaseLoader):
                 desc=f"Loading scenes for {self.dataset_name} dataset...",
                 disable=not print_progress):
             scene_metadata = self.metadata[name]
+
             boundaries = JulichDatasetLoader.parse_polygon_string(scene_metadata["boundaries"])
             goal_position = JulichDatasetLoader.parse_point_string(scene_metadata["goal_position"])
             scale_conversion = float(scene_metadata["scale_conversion"])
-            bounding_box = JulichDatasetLoader.parse_bounding_box(scene_metadata["bounding_box"])
+            bounding_box = JulichDatasetLoader.parse_bounding_box(scene_metadata["bounding_box"], self.rotate)
             frame_step = int(scene_metadata["frame_step"])
             fps = float(scene_metadata["fps"])
+
             scene = Scene(
                 id=f"{self.dataset_name}_{name}",
-                frames=JulichDatasetLoader._load_frames(path, boundaries, goal_position, scale_conversion),
+                frames=JulichDatasetLoader._load_frames(path, boundaries, goal_position, scale_conversion, self.rotate),
                 bounding_box=bounding_box,
                 frame_step=frame_step,
                 fps=fps

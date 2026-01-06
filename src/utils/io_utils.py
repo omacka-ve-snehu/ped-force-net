@@ -68,7 +68,7 @@ def resolve_scenes (dataset_folder: str | Path, val_scene_names: list[str], trai
     return dataset_index_from_scene_index(train_scene_index), dataset_index_from_scene_index(val_scene_index)
                 
 
-def load_scene(dataset_folder: str | Path, scene_file: str, scene_name: str | None, fdm_win_size: int = 20):
+def load_scene(dataset_folder: str | Path, scene_file: str, scene_name: str | None, fdm_win_size: int = 20, rotate: float = 0.0):
     """
     Load a scene JSON into a SceneDataset and approximate velocities.
 
@@ -77,6 +77,7 @@ def load_scene(dataset_folder: str | Path, scene_file: str, scene_name: str | No
         scene_file: JSON file name (e.g., 'b160.json').
         scene_name: Optional scene name; defaults to stem of scene_file.
         fdm_win_size: Finite difference method window size.
+        rotate: Rotation angle in degrees to rotate the scene by.
 
     Returns:
         (scene, dataset)
@@ -90,7 +91,7 @@ def load_scene(dataset_folder: str | Path, scene_file: str, scene_name: str | No
     if not scene_name:
         scene_name = scene_path.stem  # filename without extension
 
-    dataset = SceneDataset.from_loaders([JulichDatasetLoader([(str(scene_path), scene_name)])])
+    dataset = SceneDataset.from_loaders([JulichDatasetLoader([(str(scene_path), scene_name)], rotate=rotate)])
     dataset = dataset.approximate_velocities(fdm_win_size, "backward")
     scene = next(iter(dataset.scenes.values()))
 

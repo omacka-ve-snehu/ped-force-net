@@ -24,10 +24,12 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         pred_horizon: float,
         dtype: torch.dtype,
         print_progress: bool = True,
+        rotation_augmentation: int = 0
     ):
         self.pred_horizon = pred_horizon
         self.dtype = dtype
         self.print_progress = print_progress
+        self.rotation_augmentation = rotation_augmentation
         self.scene_info = TensorDict({}, batch_size=[])
         self.samples = self._compute_samples(scenes)
 
@@ -60,8 +62,9 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         person_id_map: np.ndarray
             Mapping of person_id to torch.Tensor index per frame
         """
-        num_frames = len(scene.frames)
+        frame_offset = next(iter(scene.frames.items()))[0]
         frame_ids = scene.frames.keys() # already sorted
+        num_frames = max(frame_ids) - frame_offset + 1
 
         max_persons = max(len(frame.persons) for frame in scene.frames.values())    # maximum number of persons in any given frame
         max_person_id = max(person_id for frame in scene.frames.values() for person_id in frame.persons.keys())
@@ -74,7 +77,8 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         person_id_map = -np.ones((num_frames, max_person_id + 1), dtype=np.int32)
         goals = np.zeros((max_person_id + 1, 2), dtype=np.float32)
 
-        for frame_index, frame_id in enumerate(frame_ids):
+        for frame_id in frame_ids:
+            frame_index = frame_id - frame_offset
             next_index = 0
             frame = scene.frames[frame_id]
 
@@ -87,13 +91,12 @@ class TorchSceneDataset(torch.utils.data.Dataset):
                     persons_mask_by_frame[frame_index, next_index] = True
                     next_index += 1
 
-        first_frame = next(iter(scene.frames.items()))[1]
-
+        first_frame = scene.frames[frame_offset]
         num_obstacles = len(first_frame.obstacles)
-        obstacles = np.zeros((num_obstacles, 4), dtype=np.float32)
+        obstacles = np.zeros((num_obstacles, 2, 2), dtype=np.float32)
 
         for obstacle_index, obstacle in enumerate(first_frame.obstacles):
-            obstacles[obstacle_index] = np.concatenate([obstacle.p1.np_array, obstacle.p2.np_array])
+            obstacles[obstacle_index] = np.stack((obstacle.p1.np_array, obstacle.p2.np_array))
 
         return (
             torch.from_numpy(positions_by_frame),
@@ -123,15 +126,17 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         for scene_id, scene in scenes.items():
             pred_steps = 0 if np.isnan(scene.fps) else int(scene.fps/scene.frame_step * self.pred_horizon)
             for traj in scene.frames.to_trajectories().values():
-                total_samples += len(
-                    traj.get_frames_with_valid_predecessors(pred_steps + 1, scene.frame_step)
-                )
+                total_samples += len(traj.get_frames_with_valid_predecessors(pred_steps + 1, scene.frame_step))
+
+        if self.rotation_augmentation > 0:
+            total_samples += (self.rotation_augmentation - 1) * total_samples
 
         if self.print_progress:
             sample_pbar = tqdm(total=total_samples, desc="Precalculating samples")
 
         samples = np.zeros((total_samples, 4), dtype=np.int16)
         samples_index = 0
+        samples_index_step = max(1, self.rotation_augmentation)
         for scene_index, (scene_id, scene) in enumerate(scenes.items()):
             f_step = scene.frame_step
             delta_time = f_step / scene.fps
@@ -163,10 +168,13 @@ class TorchSceneDataset(torch.utils.data.Dataset):
                     start_frame = end_frame - pred_steps * f_step
 
                     max_num_persons = num_persons_by_frame[start_frame:end_frame + 1:f_step].max()
-                    samples[samples_index] = [person_id, scene_index, end_frame, max_num_persons]
-                    samples_index += 1
+
+                    sample = np.array([person_id, scene_index, end_frame, max_num_persons])
+                    samples[samples_index:samples_index + samples_index_step] = np.tile(sample, (samples_index_step, 1))
+                    samples_index += samples_index_step
+
                     if self.print_progress:
-                        sample_pbar.update(1)
+                        sample_pbar.update(samples_index_step)
 
         if self.print_progress:
             sample_pbar.close()
@@ -198,8 +206,8 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         batched_positions = torch.zeros((batch_size, num_steps, max_persons_batch, 2), dtype=self.dtype)
         batched_velocities = torch.zeros((batch_size, num_steps, max_persons_batch, 2), dtype=self.dtype)
         batched_persons_mask = torch.zeros((batch_size, num_steps, max_persons_batch), dtype=torch.bool)
-        batched_obstacles = torch.zeros((batch_size, num_steps, max_obstacles_batch, 4), dtype=self.dtype)
-        batched_obstacles_mask = torch.zeros((batch_size, num_steps, max_obstacles_batch), dtype=torch.bool)
+        batched_obstacles = torch.zeros((batch_size, max_obstacles_batch, 2, 2), dtype=self.dtype)
+        batched_obstacles_mask = torch.zeros((batch_size, max_obstacles_batch), dtype=torch.bool)
 
         focus_positions = torch.zeros((batch_size, 2), dtype=self.dtype)
         focus_velocities = torch.zeros((batch_size, 2), dtype=self.dtype)
@@ -233,8 +241,8 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             batched_positions[i,rows_indices,last_person_indices] = 0
             batched_velocities[i,rows_indices,last_person_indices] = 0
 
-            batched_obstacles[i,:,:num_obstacles] = scene.obstacles
-            batched_obstacles_mask[i,:,:num_obstacles] = True    
+            batched_obstacles[i,:num_obstacles] = scene.obstacles
+            batched_obstacles_mask[i,:num_obstacles] = True
 
             focus_positions[i] = scene.positions_by_frame[start_frame,person_indices[0]]
             focus_velocities[i] = scene.velocities_by_frame[start_frame,person_indices[0]]
@@ -247,6 +255,27 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             batched_positions = batched_positions[:,:,:max_persons_batch - 1]   # resizes to match the max number of other persons   
             batched_velocities = batched_velocities[:,:,:max_persons_batch - 1]
             batched_persons_mask = batched_persons_mask[:,:,:max_persons_batch - 1]
+
+        if self.rotation_augmentation > 0:
+            angles = 2 * np.pi * torch.rand((batch_size,), dtype=torch.float32)
+            cos_angles = torch.cos(angles)
+            sin_angles = torch.sin(angles)
+            r_mat = torch.stack([
+                torch.stack([cos_angles, -sin_angles], dim=1),
+                torch.stack([sin_angles, cos_angles], dim=1)
+            ], dim=1).to(self.dtype)    # shape (B, 2, 2)
+
+            batched_positions = torch.einsum('bxy,btpy->btpx', r_mat, batched_positions)
+            batched_velocities = torch.einsum('bxy,btpy->btpx', r_mat, batched_velocities)
+
+            batched_obstacles = torch.einsum('bxy,boiy->boix', r_mat, batched_obstacles)
+
+            focus_positions = torch.einsum('bxy,by->bx', r_mat, focus_positions)
+            focus_velocities = torch.einsum('bxy,by->bx', r_mat, focus_velocities)
+            focus_goals = torch.einsum('bxy,by->bx', r_mat, focus_goals)
+
+            if gt_next_positions is not None:
+                gt_next_positions = torch.einsum('bxy,bty->btx', r_mat, gt_next_positions).contiguous()
 
         batched_features = (
             person_ids,
