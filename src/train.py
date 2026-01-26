@@ -43,6 +43,7 @@ parser.add_argument("--data_augmentation", required=False, type=int, default=0,
                         0 - no rotation, 1 - randomly rotates original data, 2 = creates two random rotations for each sample, etc.")
 parser.add_argument("--torch_compile", action="store_true", help="Use torch.compile to speed up the training.")
 parser.add_argument("--collision_penalty", action="store_true", help="Add collision penalty to training loss during training.")
+parser.add_argument("--weighted_penalty", action="store_true", help="Weigh the collision penalty during training.")
 parser.add_argument("--agent_coll_threshold", required=False, type=float, default=0.2)
 parser.add_argument("--obstacle_coll_threshold", required=False, type=float, default=0.07)
 
@@ -139,6 +140,7 @@ def main(args: argparse.Namespace) -> None:
         num_workers=args.num_workers,
         prefetch_factor=args.prefetch_factor,
         collision_penalty=args.collision_penalty,
+        weighted_coll=args.weighted_penalty,
         agent_coll_thr=args.agent_coll_threshold,
         obstacle_coll_thr=args.obstacle_coll_threshold,
     )

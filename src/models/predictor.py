@@ -39,6 +39,7 @@ class Predictor:
         num_workers: int = 0,
         prefetch_factor: int = 4,
         collision_penalty: bool = False,
+        weighted_coll: bool = False,
         agent_coll_thr: float = 0.2,
         obstacle_coll_thr: float = 0.07,
     ) -> dict[str, torch.Tensor]:
@@ -79,7 +80,7 @@ class Predictor:
             optimizer=torch.optim.Adam(self.model.parameters(), lr=learning_rate),
             device=self.device,
             logdir=self.logdir_path,
-            loss=WeightedCollisionLoss(agent_coll_thr, obstacle_coll_thr) if collision_penalty else torch.nn.MSELoss(),
+            loss=WeightedCollisionLoss(agent_coll_thr, obstacle_coll_thr, weighted=weighted_coll) if collision_penalty else torch.nn.MSELoss(),
             metrics=metrics,
             collision_penalty=collision_penalty,
         )
