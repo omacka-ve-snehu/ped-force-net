@@ -14,6 +14,7 @@ dependencies:
   - tensordict
   - opt-einsum
   - numpy
+  - pyqt
   - matplotlib
   - pandas
   - imageio
