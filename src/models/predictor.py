@@ -94,15 +94,12 @@ class Predictor:
     def predict(
         self, frame: Frame, return_decomposition: bool = False
     ) -> dict[int, Acceleration] | dict[int, tuple[Acceleration, Optional[ForceDecomposition]]]:
-        mock_scene = Scene(
-            id="mock",
-            frames=Frames({frame.number: frame}),
-            bounding_box=(Point2D.zero(), Point2D.zero()),
-            fps=float("nan"),
-        )
-        dataset = TorchSceneDataset(Scenes({"mock": mock_scene}), pred_horizon=0.0, dtype=self.dtype, print_progress = False)
-        loader = torch.utils.data.DataLoader(dataset, batch_size=self.batch_size, collate_fn=dataset.prepare_batch)
-        preds = self.model.predict(loader, as_numpy=True, device=self.device)
+        batch = TorchSceneDataset.prepare_prediction_batch(frame)
+        if batch is None:
+            return {}
+
+        batch.to(device=self.device)
+        preds = self.model.predict_step(batch, as_numpy=True)
 
         if not return_decomposition:
             # return {pid: Acceleration(*f["total"]) for pid, f in preds.items()}

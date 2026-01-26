@@ -1,8 +1,10 @@
 import torch
 import numpy as np
 from entities.scene import Scenes, Scene
+from entities.batched_frames import BatchedFrames
 from tqdm import tqdm
 from tensordict import TensorDict, tensorclass
+from typing import Optional
 
 @tensorclass
 class SceneInfo:
@@ -215,8 +217,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
         gt_next_positions = torch.zeros((batch_size, pred_steps, 2), dtype=self.dtype) if pred_steps > 0 else None
 
-        rows_indices = torch.arange(num_steps)  # allows to index multiple tensors at different places in one slice        
-
+        rows_indices = torch.arange(num_steps)  # allows to index multiple tensors at different places in one slice
         for i, sample in enumerate(data):
             person_id, scene_index, end_frame, max_persons = sample
 
@@ -286,6 +287,51 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             (batched_obstacles, batched_obstacles_mask)
         )
         return batched_features, gt_next_positions
+
+    @staticmethod
+    def prepare_prediction_batch(frame) -> Optional[BatchedFrames]:
+        persons = {pid: person for pid, person in frame.persons.items() if person.velocity}
+        if not persons:
+            return None
+
+        person_ids = np.array(list(persons.keys()))
+        n_persons = len(persons)
+
+        focus_positions = torch.zeros((n_persons, 2), dtype=torch.float32)
+        focus_velocities = torch.zeros((n_persons, 2), dtype=torch.float32)
+        focus_goals = torch.zeros((n_persons, 2, 2), dtype=torch.float32)
+
+        for i, person in enumerate(persons.values()):
+            focus_positions[i] = torch.from_numpy(person.position.np_array)
+            focus_velocities[i] = torch.from_numpy(person.velocity.np_array)
+            focus_goals[i] = torch.stack((
+                torch.from_numpy(person.goal.p1.np_array),
+                torch.from_numpy(person.goal.p2.np_array)
+            ))
+
+        batched_positions = focus_positions.unsqueeze(0).unsqueeze(0).expand(n_persons, 1, n_persons, 2)
+        batched_velocities = focus_velocities.unsqueeze(0).unsqueeze(0).expand(n_persons, 1, n_persons, 2)
+        batched_persons_mask = 1.0 - torch.eye(n_persons, dtype=torch.float32).unsqueeze(1)
+
+        n_obstacles = len(frame.obstacles)
+        batched_obstacles = torch.zeros((n_persons, n_obstacles, 2, 2), dtype=torch.float32)
+        batched_obstacles_mask = torch.ones((n_persons, n_obstacles), dtype=torch.bool)
+
+        indices = torch.arange(n_persons)
+        for i, obstacle in enumerate(frame.obstacles):
+            batched_obstacles[indices, i] = torch.stack((
+                torch.from_numpy(obstacle.p1.np_array),
+                torch.from_numpy(obstacle.p2.np_array)
+            ))
+
+        return BatchedFrames(
+            person_ids,
+            0.0,
+            1,
+            (focus_positions, focus_velocities, focus_goals),
+            (batched_positions, batched_velocities, batched_persons_mask),
+            (batched_obstacles, batched_obstacles_mask)
+        )
 
 class SceneBatchSampler(torch.utils.data.Sampler):
     """
