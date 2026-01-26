@@ -18,13 +18,21 @@ class BaseModel(TrainableModule, ABC):
     ) -> torch.Tensor:
         pass
 
-    def forward(self, batched_frames: BatchedFrames) -> torch.Tensor:
+    def forward(self, batched_frames: BatchedFrames) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         pred_next_pos_all_steps = []
+        if self.collision_penalty:
+            agent_dists_all_steps = []
+            obstacle_dists_all_steps = []
+            agent_dists, obstacle_dists = None, None
+
         for step in range(batched_frames.steps_count):
-            features = batched_frames.compute_all_features()
+            if self.collision_penalty and step > 0:
+                features, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
+            else:
+                features = batched_frames.compute_all_features()
+
             pred_accs = self.forward_single(*features)
             pred_accs = pred_accs[0] if len(pred_accs) > 1 else pred_accs  # Handle models that return (total, components)
-            
             new_pos, new_vel = self.apply_predictions(
                 cur_positions=batched_frames.person_positions,
                 cur_velocities=batched_frames.person_velocities,
@@ -36,6 +44,19 @@ class BaseModel(TrainableModule, ABC):
             if step != batched_frames.steps_count - 1:  # not last step
                 batched_frames.update(new_pos, new_vel)
 
+            if self.collision_penalty and step > 0:
+                agent_dists_all_steps.append(agent_dists)
+                obstacle_dists_all_steps.append(obstacle_dists)
+
+        if self.collision_penalty:
+            _, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
+            agent_dists_all_steps.append(agent_dists)
+            obstacle_dists_all_steps.append(obstacle_dists)
+            return (
+                torch.stack(pred_next_pos_all_steps, dim=1),
+                torch.stack(agent_dists_all_steps, dim=1),
+                torch.stack(obstacle_dists_all_steps, dim=1)
+            )
         return torch.stack(pred_next_pos_all_steps, dim=1)
 
     def apply_predictions(self, cur_positions, cur_velocities, delta_times, pred_accs) -> tuple[torch.Tensor, torch.Tensor]:

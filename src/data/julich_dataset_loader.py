@@ -56,7 +56,7 @@ class JulichDatasetLoader(BaseLoader):
 
     @staticmethod
     def parse_point_string(point_str: str) -> Point2D:
-        coords = point_str.strip("()").split(",")
+        coords = point_str.strip(" ()").split(",")
         return Point2D(float(coords[1]), float(coords[0]))
 
     @staticmethod

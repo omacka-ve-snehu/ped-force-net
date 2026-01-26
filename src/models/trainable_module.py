@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 import os
-
 import torch
 import torchmetrics
-
 from entities.batched_frames import BatchedFrames
 
 class TrainableModule(torch.nn.Module):
@@ -21,7 +19,17 @@ class TrainableModule(torch.nn.Module):
     from time import time as _time
     from tqdm import tqdm as _tqdm
 
-    def configure(self, *, optimizer=None, schedule=None, loss=None, metrics={}, logdir=None, device="cpu"):
+    def configure(
+        self,
+        *,
+        optimizer=None,
+        schedule=None,
+        loss=None,
+        metrics={},
+        logdir=None,
+        device="cpu",
+        collision_penalty=False
+    ):
         """Configure the module process.
 
         - `optimizer` is the optimizer to use for training;
@@ -33,7 +41,8 @@ class TrainableModule(torch.nn.Module):
         """
         self.optimizer = optimizer
         self.schedule = schedule
-        self.loss, self.loss_metric = loss, torchmetrics.MeanMetric(nan_strategy='disable')
+        self.loss, self.loss_metric = loss, torchmetrics.MeanMetric(nan_strategy="disable")
+        self.collision_penalty = collision_penalty
         self.metrics = torchmetrics.MetricCollection(metrics)
         self.logdir, self._writers = logdir, {}
         self.device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device)
@@ -107,20 +116,27 @@ class TrainableModule(torch.nn.Module):
             self.optimizer.step()
             self.schedule is not None and self.schedule.step()
             self.loss_metric.update(loss)
-            self.metrics.update(y_pred, ys)
+            self.compute_metrics(y_pred, ys, xs)
             if return_logs:
                 return {"loss": self.loss_metric.compute()} \
                         | ({"lr": self.schedule.get_last_lr()[0]} if self.schedule else {})
             return None
 
     def compute_loss(self, y_pred, y, xs):
-        """Compute the loss of the model given the inputs, predictions, and target outputs."""        
+        """Compute the loss of the model given the inputs, predictions, and target outputs."""
+        if self.collision_penalty:
+            y_pred, other_distances, obstacle_distances = y_pred
+            other_mask = xs.other_mask[:, 1:]
+            obstacle_mask = xs.obstacles_mask[:, None, :]
+            return self.loss(y_pred, y, other_distances, obstacle_distances, other_mask, obstacle_mask)
         return self.loss(y_pred, y)
 
-    def compute_metrics(self, y_pred, y, xs, training):
+    def compute_metrics(self, y_pred, y, xs):
         """Compute and return metrics given the inputs, predictions, and target outputs."""
+        if self.collision_penalty:
+            y_pred, _, _ = y_pred
         self.metrics.update(y_pred, y)
-        return self.metrics.compute()
+        return None if self.training else self.metrics.compute()
 
     def evaluate(self, dataloader, verbose=1):
         """An evaluation of the model on the given dataset.
@@ -145,7 +161,7 @@ class TrainableModule(torch.nn.Module):
         with torch.no_grad():
             y_pred = self.forward(xs)
             self.loss_metric.update(self.compute_loss(y_pred, ys, xs))
-            return {"loss": self.loss_metric.compute()} | self.compute_metrics(y_pred, ys, xs, training=False)
+            return {"loss": self.loss_metric.compute()} | self.compute_metrics(y_pred, ys, xs)
 
     def predict(self, dataloader, as_numpy=True, device=None):
         """Compute predictions for the given dataset.

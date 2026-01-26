@@ -7,6 +7,7 @@ from models.base_model import BaseModel
 from data.torch_dataset import TorchSceneDataset, SceneBatchSampler
 from typing import Optional
 from entities.frame import Frame
+from utils.weighted_loss import WeightedCollisionLoss
 
 class Predictor:
     def __init__(
@@ -36,7 +37,10 @@ class Predictor:
         loss: str = "mse",
         metrics: dict = {},
         num_workers: int = 0,
-        prefetch_factor: int = 4
+        prefetch_factor: int = 4,
+        collision_penalty: bool = False,
+        agent_coll_thr: float = 0.2,
+        obstacle_coll_thr: float = 0.07,
     ) -> dict[str, torch.Tensor]:
         if loss != "mse":
             raise ValueError(f"Loss {loss} not supported")
@@ -75,8 +79,9 @@ class Predictor:
             optimizer=torch.optim.Adam(self.model.parameters(), lr=learning_rate),
             device=self.device,
             logdir=self.logdir_path,
-            loss=torch.nn.MSELoss(),
-            metrics=metrics
+            loss=WeightedCollisionLoss(agent_coll_thr, obstacle_coll_thr) if collision_penalty else torch.nn.MSELoss(),
+            metrics=metrics,
+            collision_penalty=collision_penalty,
         )
 
         def save_model_func(self: BaseModel, epoch: int, logs: dict[str, torch.Tensor]) -> None:

@@ -42,6 +42,9 @@ parser.add_argument("--data_augmentation", required=False, type=int, default=0,
                     help="Creates random rotation of samples during training, accepts integer values: \
                         0 - no rotation, 1 - randomly rotates original data, 2 = creates two random rotations for each sample, etc.")
 parser.add_argument("--torch_compile", action="store_true", help="Use torch.compile to speed up the training.")
+parser.add_argument("--collision_penalty", action="store_true", help="Add collision penalty to training loss during training.")
+parser.add_argument("--agent_coll_threshold", required=False, type=float, default=0.2)
+parser.add_argument("--obstacle_coll_threshold", required=False, type=float, default=0.07)
 
 def main(args: argparse.Namespace) -> None:
     if args.threads:
@@ -50,17 +53,17 @@ def main(args: argparse.Namespace) -> None:
 
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
-    if os.name == 'nt':
+    if os.name == "nt":  # if on windows set spawn, else fork for starting new subprocesses
         torch.multiprocessing.set_start_method("spawn", force=True)
     if args.torch_compile:
-        torch.set_float32_matmul_precision('high')
+        torch.set_float32_matmul_precision("high")
 
     if not args.num_workers and args.prefetch_factor:
         raise ValueError("num_workers have to be specified when prefetch_factor is given.")
     
     log_args = {
         k: v for k, v in vars(args).items() 
-        if k not in ['train_scenes', 'val_scenes'] 
+        if k not in ["train_scenes", "val_scenes"]
     }    
 
     args_str = ",".join((
@@ -134,7 +137,10 @@ def main(args: argparse.Namespace) -> None:
         rotation_augmentation=args.data_augmentation,
         metrics=metrics,
         num_workers=args.num_workers,
-        prefetch_factor=args.prefetch_factor
+        prefetch_factor=args.prefetch_factor,
+        collision_penalty=args.collision_penalty,
+        agent_coll_thr=args.agent_coll_threshold,
+        obstacle_coll_thr=args.obstacle_coll_threshold,
     )
 
 if __name__ == "__main__":
