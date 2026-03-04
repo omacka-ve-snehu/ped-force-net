@@ -251,9 +251,9 @@ class RadioButtonGroup(QGroupBox):
 
         self.group.buttonToggled.connect(self._on_button_toggled)
 
+        self.default_option = default_option
         if default_option and default_option in self.buttons:
             self.buttons[default_option].setChecked(True)
-            self.default_option = default_option
 
     def _on_button_toggled(self, button, checked):
         if checked:
@@ -275,6 +275,13 @@ class RadioButtonGroup(QGroupBox):
     def get_checked(self):
         button = self.group.checkedButton()
         return button.text() if button else None
+
+    def reset_to_default(self):
+        for label, button in self.buttons.items():
+            if self.default_option is None or label != self.default_option:
+                self.set_enabled(label, False)
+        if self.default_option:
+            self.set_checked(self.default_option)
 
 class FileBrowser(QGroupBox):
     file_selected = pyqtSignal(Path)  # Emitted on double click
@@ -353,6 +360,7 @@ class FileBrowser(QGroupBox):
             else:
                 item.setBackground(QBrush())
                 item.setForeground(QBrush())
+        self.list_widget.clearSelection()
 
     def on_item_double_clicked(self, item):
         path_str = item.data(Qt.ItemDataRole.UserRole)
