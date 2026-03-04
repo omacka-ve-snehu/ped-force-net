@@ -19,8 +19,8 @@ parser.add_argument("--model_type", required=True, type=str, help="Type of model
 parser.add_argument("--batch_size", required=True, type=int, default=64, help="Batch size for training.")
 parser.add_argument("--epochs", required=True, type=int, default=5, help="Number of training epochs.")
 parser.add_argument("--lr", "--learning_rate", required=False, type=float, default=1e-3, help="Learning rate for the optimizer.")
-parser.add_argument("--hidden_dims", required=False, type=lambda x: list(map(int, x.split(','))), default=[512, 512, 256],
-                    help="Hidden layer dimensions as a comma-separated list (e.g., 512,512,256).")
+parser.add_argument("--hidden_dims", required=False, type=lambda x: tuple([list(map(int, y.split(','))) for y in x.split('-')]), default=([512], [512, 256]),
+                    help="Hidden layer dimensions for the feature MLP and the model MLP respectively, separated by a dash as a comma-separated list  (e.g., 512-512,256).")
 parser.add_argument("--pred_horizon", required=True, type=float, default=0.5, help="Duration of the prediction horizon in seconds.")
 parser.add_argument("--dropout", required=False, type=float, default=0.0, help="Dropout rate for the model.")
 parser.add_argument("--dataset_folder", type=str, default="./data/datasets/julich_bottleneck_caserne",
@@ -43,7 +43,6 @@ parser.add_argument("--data_augmentation", required=False, type=int, default=0,
                         0 - no augmentation, 1 - randomly rotates and/or flips original data, 2 = doubles the amount of (augmented) data, etc.")
 parser.add_argument("--torch_compile", action="store_true", help="Use torch.compile to speed up the training.")
 parser.add_argument("--collision_penalty", action="store_true", help="Add collision penalty to training loss during training.")
-parser.add_argument("--weighted_penalty", action="store_true", help="Weigh the collision penalty during training.")
 parser.add_argument("--agent_coll_threshold", required=False, type=float, default=0.2)
 parser.add_argument("--obstacle_coll_threshold", required=False, type=float, default=0.07)
 
@@ -56,7 +55,8 @@ def main(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     if os.name == "nt":  # if on windows set spawn, else fork for starting new subprocesses
         torch.multiprocessing.set_start_method("spawn", force=True)
-    if args.torch_compile:
+
+    if args.torch_compile and torch.cuda.get_device_capability() >= (7, 0):
         torch.set_float32_matmul_precision("high")
 
     if not args.num_workers and args.prefetch_factor:
