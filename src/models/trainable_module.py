@@ -121,23 +121,22 @@ class TrainableModule(torch.nn.Module):
             self.loss_metric.update(loss)
             self.compute_metrics(y_pred, ys, xs)
             if return_logs:
-                return {"loss": self.loss_metric.compute()} \
-                        | ({"lr": self.schedule.get_last_lr()[0]} if self.schedule else {})
+                logs = {"loss": self.loss_metric.compute()}
+                if self.schedule:
+                    logs["lr"] = self.schedule.get_last_lr()[0]
+                if hasattr(self.loss, "get_last_logs"):
+                    logs.update(self.loss.get_last_logs())
+                return logs
             return None
 
     def compute_loss(self, y_pred, y, xs):
         """Compute the loss of the model given the inputs, predictions, and target outputs."""
-        if self.collision_penalty:
-            y_pred, other_distances, obstacle_distances = y_pred
-            other_mask = xs.other_mask[:, 1:]
-            obstacle_mask = xs.obstacles_mask[:, None, :]
-            return self.loss(y_pred, y, other_distances, obstacle_distances, other_mask, obstacle_mask)
-        return self.loss(y_pred, y)
+        return self.loss(y_pred, y, xs)
 
     def compute_metrics(self, y_pred, y, xs):
         """Compute and return metrics given the inputs, predictions, and target outputs."""
-        if self.collision_penalty:
-            y_pred, _, _ = y_pred
+        if isinstance(y_pred, tuple):
+            y_pred = y_pred[0]  # check if the model returns distances as well
         self.metrics.update(y_pred, y)
         return None if self.training else self.metrics.compute()
 

@@ -1,13 +1,12 @@
 import torch
 import os
-from entities.vector2d import Acceleration, Point2D, ForceDecomposition
-from entities.scene import Scenes, Scene
-from entities.frame import Frame, Frames
+from entities.vector2d import Acceleration, ForceDecomposition
+from entities.scene import Scenes
 from models.base_model import BaseModel
 from data.torch_dataset import TorchSceneDataset, SceneBatchSampler
 from typing import Optional
 from entities.frame import Frame
-from utils.weighted_loss import WeightedCollisionLoss
+from utils.collision_loss import CollisionLoss, MSELoss
 
 class Predictor:
     def __init__(
@@ -80,7 +79,7 @@ class Predictor:
             optimizer=torch.optim.Adam(self.model.parameters(), lr=learning_rate),
             device=self.device,
             logdir=self.logdir_path,
-            loss=WeightedCollisionLoss(agent_coll_thr, obstacle_coll_thr, weighted=weighted_coll) if collision_penalty else torch.nn.MSELoss(),
+            loss=CollisionLoss(agent_coll_thr, obstacle_coll_thr) if collision_penalty else MSELoss(),
             metrics=metrics,
             collision_penalty=collision_penalty,
         )
