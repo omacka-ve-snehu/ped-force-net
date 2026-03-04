@@ -259,7 +259,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
         if self.augmentation > 0:
             angles = 2 * np.pi * torch.rand((batch_size,), dtype=torch.float32)
-            flips = -1 * (torch.rand((batch_size,)) > 0.5)
+            flips = torch.where(torch.rand((batch_size,)) > 0.5, -1.0, 1.0)
             cos_angles = torch.cos(angles)
             sin_angles = torch.sin(angles)
 
@@ -272,6 +272,8 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             batched_velocities = torch.einsum('bxy,btpy->btpx', r_mat, batched_velocities)
 
             batched_obstacles = torch.einsum('bxy,boiy->boix', r_mat, batched_obstacles)
+            flip_indices = (flips < 0)
+            batched_obstacles[flip_indices] = batched_obstacles[flip_indices].flip(dims=[2])
 
             focus_positions = torch.einsum('bxy,by->bx', r_mat, focus_positions)
             focus_velocities = torch.einsum('bxy,by->bx', r_mat, focus_velocities)
@@ -344,7 +346,7 @@ class SceneBatchSampler(torch.utils.data.Sampler):
         data_source: 'TorchSceneDataset',
         batch_size: int,
         shuffle: bool = False,
-        drop_last: bool = True,
+        drop_last: bool = False,
         generator: torch.Generator = None
     ):
         self.batch_size = batch_size
