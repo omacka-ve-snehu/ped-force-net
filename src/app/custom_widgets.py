@@ -1,4 +1,5 @@
 import math
+import utils.constants as const
 from pathlib import Path
 from entities.vector2d import Point2D
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -10,9 +11,6 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QApplica
                              QGridLayout, QProgressBar, QSlider)
 
 class SimulationCanvas(QWidget):
-    gt_color = (255, 102, 0)
-    model_a_color = (0, 170, 255)
-    model_b_color = (120, 0, 255)
     def __init__(self, sim_a, sim_b):
         super().__init__()
         self.sim_a = sim_a
@@ -21,7 +19,7 @@ class SimulationCanvas(QWidget):
         self.overlay_mode = "None"  # Options: None, "Ground Truth", "Model A", "Model B"
         self.get_active_frame = sim_a.get_gt_frame
         self.get_overlay_frame = lambda x: None
-        self.active_color, self.overlay_color = self.gt_color, None
+        self.active_color, self.overlay_color = const.GT_COLOR, None
         self.scale_factor = 1.0
         self.offset_x = 0
         self.offset_y = 0
@@ -37,13 +35,13 @@ class SimulationCanvas(QWidget):
         self.active_mode = active
         if active == "Ground Truth":
             self.get_active_frame = self.sim_a.get_gt_frame
-            self.active_color = self.gt_color
+            self.active_color = const.GT_COLOR
         elif active == "Model A":
             self.get_active_frame = self.sim_a.get_pred_frame
-            self.active_color = self.model_a_color
+            self.active_color = const.MODEL_A_COLOR
         elif active == "Model B":
             self.get_active_frame = self.sim_b.get_pred_frame
-            self.active_color = self.model_b_color
+            self.active_color = const.MODEL_B_COLOR
 
         if self.active_mode == self.overlay_mode:
             self.get_overlay_frame = lambda x: None
@@ -55,13 +53,13 @@ class SimulationCanvas(QWidget):
         self.overlay_mode = overlay
         if overlay == "Ground Truth":
             self.get_overlay_frame = self.sim_a.get_gt_frame
-            self.overlay_color = self.gt_color
+            self.overlay_color = const.GT_COLOR
         elif overlay == "Model A":
             self.get_overlay_frame = self.sim_a.get_pred_frame
-            self.overlay_color = self.model_a_color
+            self.overlay_color = const.MODEL_A_COLOR
         elif overlay == "Model B":
             self.get_overlay_frame = self.sim_b.get_pred_frame
-            self.overlay_color = self.model_b_color
+            self.overlay_color = const.MODEL_B_COLOR
 
         if self.active_mode == self.overlay_mode or overlay == "None":
             self.get_overlay_frame = lambda x: None
@@ -101,25 +99,23 @@ class SimulationCanvas(QWidget):
         overlay_frame = self.get_overlay_frame(self.current_frame_idx)
 
         # Draw Agents
-        # Scenario A: Specific Person Filtered (Compare GT vs Pred)
-        if self.filter_pid != -1:
-            # Draw overlay frame "Ghost"
-            if overlay_frame and self.filter_pid in overlay_frame.persons:
-                person = overlay_frame.persons[self.filter_pid]
-                self.draw_person(qp, person, QColor(*self.overlay_color, 100), is_ghost=True)
-            # Draw active frame "Solid"
-            if active_frame and self.filter_pid in active_frame.persons:
-                person = active_frame.persons[self.filter_pid]
-                self.draw_person(qp, person, QColor(*self.active_color), is_ghost=False)
-        # Scenario B: Show Everyone
-        else:
-            if overlay_frame:
-                for pid, person in overlay_frame.persons.items():
-                    self.draw_person(qp, person, QColor(*self.overlay_color, 100), is_ghost=True)
+        if overlay_frame:
+            for pid, person in overlay_frame.persons.items():
+                is_target = self.filter_pid != -1 and self.filter_pid == pid
+                alpha = 255 if is_target else 100
+                self.draw_person(qp, person, QColor(*self.overlay_color, alpha), is_ghost=True, is_target=is_target)
+                if is_target:
+                    self.draw_trajectory(qp, pid, self.get_overlay_frame, QColor(*self.overlay_color, 200))
 
-            if active_frame:
-                for pid, person in active_frame.persons.items():
-                    self.draw_person(qp, person, QColor(*self.active_color), is_ghost=False)
+        if active_frame:
+            for pid, person in active_frame.persons.items():
+                is_ghost = self.filter_pid != -1 and self.filter_pid != pid
+                alpha = 100 if is_ghost else 255
+                self.draw_person(qp, person, QColor(*self.active_color, alpha), is_ghost=is_ghost)
+                if not is_ghost:
+                    if self.filter_pid != -1:
+                        self.draw_trajectory(qp, pid, self.get_active_frame, QColor(*self.active_color, 200))
+                    self.draw_obstacles(qp, active_frame)
 
     def draw_arrow(self, qp: QPainter, start: Point2D, end: Point2D, color: QColor):
         """Draws a vector line with an arrowhead, adapted from video_maker.py"""
@@ -144,7 +140,7 @@ class SimulationCanvas(QWidget):
         qp.drawLine(int(end_scr.x), int(end_scr.y), int(x1), int(y1))
         qp.drawLine(int(end_scr.x), int(end_scr.y), int(x2), int(y2))
 
-    def draw_person(self, qp, person, color, is_ghost):
+    def draw_person(self, qp, person, color, is_ghost, is_target=False):
         pos = self.world_to_screen(person.position)
         radius = 6
 
@@ -174,25 +170,32 @@ class SimulationCanvas(QWidget):
                 qp.drawLine(int(g_start.x), int(g_start.y), int(g_end.x), int(g_end.y))
 
         # Draw ID and Vectors
-        if not is_ghost or self.filter_pid != -1:
-            if self.show_ids and not is_ghost:
-                qp.setPen(QColor("white"))
-                qp.setFont(QFont("Arial", 8))
-                qp.drawText(int(pos.x + 8), int(pos.y - 8), str(person.id))
-            if self.show_vectors:
-                if person.velocity:
-                    end_pos = person.position + person.velocity
-                    self.draw_arrow(qp, person.position, end_pos, QColor(0, 0, 255, 100 if is_ghost else 255))
-                if person.acceleration:
-                    end_pos = person.position + person.acceleration
-                    self.draw_arrow(qp, person.position, end_pos, QColor(255, 0, 0, 100 if is_ghost else 255))
+        if self.show_ids and color.getRgb()[:3] == self.active_color:  # removing the alpha channel from the tuple
+            qp.setPen(QColor(255, 255, 255, 100 if is_ghost else 255))
+            qp.setFont(QFont("Arial", 8))
+            qp.drawText(int(pos.x + 8), int(pos.y - 8), str(person.id))
+
+        if not is_ghost and self.show_vectors:
+            if person.velocity:
+                end_pos = person.position + person.velocity
+                self.draw_arrow(qp, person.position, end_pos, QColor(0, 0, 255, 100 if is_target else 255))
+            if person.acceleration:
+                end_pos = person.position + person.acceleration
+                self.draw_arrow(qp, person.position, end_pos, QColor(255, 0, 0, 100 if is_target else 255))
 
     def draw_obstacles(self, qp, frame):
         qp.setPen(QPen(QColor("#666666"), 3))
-        for obs in frame.obstacles:
+        for idx, obs in enumerate(frame.obstacles):
             p1 = self.world_to_screen(obs.p1)
             p2 = self.world_to_screen(obs.p2)
-            qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
+            if (self.filter_pid != -1 and
+                frame.persons[self.filter_pid].obstacle_mask is not None and
+                frame.persons[self.filter_pid].obstacle_mask[idx]):
+                qp.setPen(QPen(QColor("#FF0000"), 3))
+                qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
+            else:
+                qp.setPen(QPen(QColor("#666666"), 3))
+                qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
 
     def fit_scene(self, scene):
         """Calculates scale and offsets to center the scene in the window."""
@@ -228,7 +231,7 @@ class SimulationCanvas(QWidget):
 
     def world_to_screen(self, p):
         sx = (p.x - self.min_x) * self.scale_factor + self.offset_x
-        sy = (p.y - self.min_y) * self.scale_factor + self.offset_y
+        sy = self.height() - ((p.y - self.min_y) * self.scale_factor + self.offset_y)   # setting origin at bottom left
         return Point2D(sx, sy)
 
 class RadioButtonGroup(QGroupBox):

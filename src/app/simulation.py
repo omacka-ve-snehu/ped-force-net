@@ -27,22 +27,25 @@ class SimulationWorker(QThread):
         current_frame = scene.frames[first_f_num]
 
         finished_ids = set()
+        all_pids = set([pid for frame in scene.frames.values() for pid in frame.persons.keys() if frame.persons[pid].velocity])
         i = 0
 
         while True:
             if (
                 not self._is_running or
-                len(current_frame.persons) <= 0 or
+                finished_ids == all_pids or
                 (self.steps and i >= self.steps)
             ): break
 
-            # Note: We must handle cases where model returns tuple (acc, decomp) vs just acc
-            acc_pred = self.model.predict(current_frame)
-            if acc_pred and isinstance(list(acc_pred.values())[0], tuple):
-                # Flatten tuple if necessary (taking just the total acceleration)
-                acc_pred = {pid: val[0] for pid, val in acc_pred.items()}
+            pred = self.model.predict(current_frame, return_visibility_masks=True)
+            acc_pred = {}
+            obs_mask = {}
+            for pid, item in pred.items():
+                acc_pred[pid] = item[0]
+                obs_mask[pid] = item[1]
 
             current_frame = current_frame.set_accelerations(acc_pred)
+            current_frame = current_frame.set_obstacle_masks(obs_mask)
             curr_f_num = first_f_num + i * frame_step
             self.frame_generated.emit(curr_f_num, current_frame)
 

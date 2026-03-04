@@ -98,7 +98,7 @@ class Predictor:
         return logs
 
     def predict(
-        self, frame: Frame, return_decomposition: bool = False
+        self, frame: Frame, return_decomposition: bool = False, return_visibility_masks: bool = False
     ) -> dict[int, Acceleration] | dict[int, tuple[Acceleration, Optional[ForceDecomposition]]]:
         batch = TorchSceneDataset.prepare_prediction_batch(frame)
         if batch is None:
@@ -107,21 +107,24 @@ class Predictor:
         batch.to(device=self.device)
         preds = self.model.predict_step(batch, as_numpy=True)
 
-        if not return_decomposition:
-            # return {pid: Acceleration(*f["total"]) for pid, f in preds.items()}
-            return {
-                pid: Acceleration(float(f["total"][0]), float(f["total"][1]))
-                for pid, f in preds.items()
-            }
+        predictions = {}
+        for pid, pred in preds.items():
+            item = Acceleration(float(pred["total"][0]), float(pred["total"][1]))
 
-        return {
-            pid: (
-                Acceleration(float(f["total"][0]), float(f["total"][1])),
-                None if any(v is None for k, v in f.items() if k != "total") else ForceDecomposition(
-                    desired=Acceleration(*map(float, f["desired"])),
-                    repulsive_agents=Acceleration(*map(float, f["repulsive_agents"])),
-                    repulsive_obs=Acceleration(*map(float, f["repulsive_obs"])),
+            if return_decomposition and all(pred[x] is not None for x in ["desired", "repulsive_agents", "repulsive_obs"]):
+                decomposition = ForceDecomposition(
+                    desired=Acceleration(*map(float, pred["desired"])),
+                    repulsive_agents=Acceleration(*map(float, pred["repulsive_agents"])),
+                    repulsive_obs=Acceleration(*map(float, pred["repulsive_obs"]))
                 )
-            )
-            for pid, f in preds.items()
-        }
+                item = [item, decomposition]
+
+            if return_visibility_masks:
+                obs_mask = pred["obstacle_mask"]
+                if isinstance(item, list):
+                    item.append(obs_mask)
+                else:
+                    item = [item, obs_mask]
+            predictions[pid] = item
+
+        return predictions

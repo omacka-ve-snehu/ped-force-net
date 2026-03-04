@@ -28,7 +28,7 @@ class TrainableModule(torch.nn.Module):
         metrics={},
         logdir=None,
         device="cpu",
-        collision_penalty=False
+        **kwargs
     ):
         """Configure the module process.
 
@@ -38,14 +38,17 @@ class TrainableModule(torch.nn.Module):
         - `metrics` is a dictionary of additional metrics to compute;
         - `logdir` is an optional directory where TensorBoard logs should be written;
         - `device` is the device to use; when "auto", `cuda` is used when available, `cpu` otherwise.
+        - `**kwargs` any additional keyword arguments to pass to child class
         """
         self.optimizer = optimizer
         self.schedule = schedule
         self.loss, self.loss_metric = loss, torchmetrics.MeanMetric(nan_strategy="disable")
-        self.collision_penalty = collision_penalty
         self.metrics = torchmetrics.MetricCollection(metrics)
         self.logdir, self._writers = logdir, {}
         self.device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device)
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
         self.to(self.device)
 
     def load_weights(self, path, device="auto"):
@@ -84,7 +87,7 @@ class TrainableModule(torch.nn.Module):
             for step, (xs_tuple, ys) in enumerate(data_and_progress):
                 xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
                 ys = ys.to(self.device, non_blocking=True)
-                if step%10 == 0:
+                if step%25 == 0:
                     logs = self.train_step(xs, ys, return_logs=True)
                     message = [epoch_message] + [f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()]
                     data_and_progress.set_description(" ".join(message), refresh=False)
@@ -189,7 +192,7 @@ class TrainableModule(torch.nn.Module):
         """An overridable method performing a single prediction step."""
         with torch.no_grad():
             batch = self.forward(*xs)
-            if type(batch) is list:
+            if isinstance(batch, list):
                 batch = torch.stack(batch)
             return batch.numpy(force=True) if as_numpy else batch
 
