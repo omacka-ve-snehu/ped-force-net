@@ -3,12 +3,13 @@ import utils.constants as const
 from pathlib import Path
 from entities.vector2d import Point2D
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QPixmap
+from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QPixmap, QPainterPath
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
                              QSizePolicy, QGroupBox, QPushButton, QListWidget,
-                             QListWidgetItem, QFileDialog, QComboBox, QTabWidget,
+                             QListWidgetItem, QFileDialog, QTabWidget,
                              QCheckBox, QSpinBox, QButtonGroup, QRadioButton,
-                             QGridLayout, QProgressBar, QSlider, QDialogButtonBox, QDialog, QLineEdit)
+                             QGridLayout, QSlider, QStyleOption, QStyle, QDialog,
+                             QDialogButtonBox, QLineEdit)
 
 class SimulationCanvas(QWidget):
     def __init__(self, sim_a, sim_b):
@@ -182,6 +183,32 @@ class SimulationCanvas(QWidget):
             if person.acceleration:
                 end_pos = person.position + person.acceleration
                 self.draw_arrow(qp, person.position, end_pos, QColor(255, 0, 0, 100 if is_target else 255))
+
+    def draw_trajectory(self, qp, pid, get_frame, color):
+        points = []
+        for idx in range(self.current_frame_idx):
+            frame = get_frame(idx)
+            if pid in frame.persons:
+                points.append(frame.persons[pid].position)
+
+        if not points or len(points) < 2:
+            return
+
+        path = QPainterPath()
+        first_point = self.world_to_screen(points[0])
+        path.moveTo(first_point.x, first_point.y)
+
+        for point in points[1:]:
+            point = self.world_to_screen(point)
+            path.lineTo(point.x, point.y)
+
+        pen = QPen(color, 2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        qp.setPen(pen)
+        qp.setBrush(Qt.BrushStyle.NoBrush)
+
+        qp.drawPath(path)
 
     def draw_obstacles(self, qp, frame):
         qp.setPen(QPen(QColor("#666666"), 3))
@@ -442,6 +469,11 @@ class VizOptions(QWidget):
     @property
     def filter_id(self): return self.spin_filter.value()
 
+    def reset_to_default(self):
+        self.chk_ids.setChecked(False)
+        self.chk_vecs.setChecked(True)
+        self.spin_filter.setValue(-1)
+
 class LoadingOverlay(QWidget):
     """A semi-transparent overlay with a loading message."""
 
@@ -488,6 +520,31 @@ class OverlayContainer(QWidget):
     def minimumSizeHint(self):
         return self.content.minimumSizeHint()
 
+class TimelineTick(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.ticks = []
+
+    def set_ticks(self, ticks):
+        self.ticks = ticks
+        self.update()
+
+    def paintEvent(self, event):
+        opt = QStyleOption()
+        opt.initFrom(self)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_Widget, opt, p, self)
+
+        handle_width = 14
+        avail_width = self.width() - handle_width
+        for ratio, color in self.ticks:
+            x = int(ratio * avail_width) + handle_width//2
+            pen = QPen(color, 4)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            p.drawLine(x, 3, x, self.height() - 3)
+
 class Timeline(QWidget):
     seek_requested = pyqtSignal(int)
     play_toggled = pyqtSignal()
@@ -505,41 +562,38 @@ class Timeline(QWidget):
         self.stack_layout = QGridLayout(self.stack_container)
         self.stack_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setStyleSheet("""
-            QProgressBar {
-                border: 1px solid #bbbbbb;
-                height: 12px;
+        self.ticks = TimelineTick()
+        self.ticks.setFixedHeight(14)
+        self.ticks.setStyleSheet("""
+            TimelineTick {
+                border: 1px solid #333;
                 background: #f0f0f0;
-                border-radius: 6px;
-            }
-            QProgressBar::chunk {
-                background-color: #80d4ff;
-                border-radius: 6px;
+                border-radius: 7px;
             }
         """)
 
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.valueChanged.connect(self.on_slider_change)
+        self.slider.setFixedHeight(14)
         self.slider.setMaximum(0)
         self.slider.setStyleSheet("""
             QSlider::groove:horizontal {
-                border: 1px solid transparent;
-                height: 12px;
+                border: none;
+                height: 14px;
                 background: transparent;
+                margin: 0px;
             }
             QSlider::handle:horizontal {
                 background: #5c5c5c;
                 border: 1px solid #333;
                 width: 12px;
                 height: 12px;
-                margin: 0px -2px -2px 0px;
-                border-radius: 6px;
+                margin: 0px;
+                border-radius: 7px;
             }
         """)
 
-        self.stack_layout.addWidget(self.progress_bar, 0, 0)
+        self.stack_layout.addWidget(self.ticks, 0, 0)
         self.stack_layout.addWidget(self.slider, 0, 0)
 
         self.lbl_frame = QLabel("Frame: 0 / 0")
@@ -557,15 +611,27 @@ class Timeline(QWidget):
 
     def set_max(self, max_val):
         self.slider.setMaximum(max_val)
-        self.progress_bar.setMaximum(max_val)
         self.update_label()
 
     def set_value(self, val):
         self.slider.setValue(val)
         self.update_label()
 
-    def set_simulation_progress(self, val):
-        self.progress_bar.setValue(val)
+    def update_ticks(self, gt_len, sim_a_len, sim_b_len):
+        ticks = []
+        slider_max = self.slider.maximum()
+        if slider_max <= 0:
+            self.ticks.set_ticks(ticks)
+            return
+
+        if gt_len > 0:
+            ticks.append(((gt_len - 1)/slider_max, QColor(*const.GT_COLOR)))
+        if sim_a_len > 0:
+            ticks.append(((sim_a_len - 1)/slider_max, QColor(*const.MODEL_A_COLOR)))
+        if sim_b_len > 0:
+            ticks.append(((sim_b_len - 1)/slider_max, QColor(*const.MODEL_B_COLOR)))
+
+        self.ticks.set_ticks(ticks)
 
     def update_label(self):
         self.lbl_frame.setText(f"Frame: {self.slider.value()} / {self.slider.maximum()}")

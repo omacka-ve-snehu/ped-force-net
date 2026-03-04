@@ -215,18 +215,12 @@ class WindowApp(QMainWindow):
 
     def check_finished(self):
         # Only stop UI when both are done (or if one is running, wait for it)
-        running_a = self.sim_a.worker and self.sim_a.worker.isRunning()
-        running_b = self.sim_b.worker and self.sim_b.worker.isRunning()
-        if not running_a and not running_b:
+        if not self.sim_a.is_worker_running() and not self.sim_b.is_worker_running():
             self.stop_simulation()
 
     def stop_simulation(self, reset_cache=False):
-        if self.sim_a.worker:
-            self.sim_a.worker.stop()
-            self.sim_a.worker.wait()
-        if self.sim_b.worker:
-            self.sim_b.worker.stop()
-            self.sim_b.worker.wait()
+        self.sim_a.stop_worker()
+        self.sim_b.stop_worker()
 
         self.btn_simulate.setText("Run Simulation")
         self.btn_simulate.clicked.disconnect()
@@ -238,20 +232,24 @@ class WindowApp(QMainWindow):
         else:
             self.lbl_cached_trajectories.setText("No cached trajectories.")
             self.lbl_cached_trajectories.setStyleSheet("color: red")
-            self.timeline.set_simulation_progress(0)
+
+        self.sync_timeline(reset=reset_cache)
 
     def on_new_frame_generated(self, frame_num, frame_obj):
-        self.timeline.set_max(max(
-            len(self.sim_a.gt_scene.frames),
-            len(self.sim_a.pred_frames),
-            len(self.sim_b.pred_frames)
-        ) - 1)
-        self.timeline.set_simulation_progress(len(self.sim_a.pred_frames))
+        self.sync_timeline()
 
-    def reset_timeline(self, total_frames):
-        self.timeline.set_max(total_frames - 1)
-        self.timeline.set_value(0)
-        self.timeline.set_simulation_progress(0)
+    def sync_timeline(self, reset=False):
+        len_gt = len(self.sim_a.gt_scene.frames) if self.sim_a.gt_scene else 0
+        len_a = len(self.sim_a.pred_frames)
+        len_b = len(self.sim_b.pred_frames)
+
+        total_max = max(len_gt, len_a, len_b)
+        self.timeline.set_max(max(0, total_max - 1))
+
+        self.timeline.update_ticks(len_gt, len_a, len_b)
+
+        if reset:
+            self.timeline.set_value(0)
 
     def on_active_mode_changed(self, label):
         self.canvas.set_active(label)
@@ -300,3 +298,12 @@ class WindowApp(QMainWindow):
         self.lbl_metrics_b.setText(f"ADE: {fmt(ade_b)} | FDE: {fmt(fde_b)}")
 
         self.canvas.update()
+
+    def closeEvent(self, event):
+        if self.timer.isActive():
+            self.timer.stop()
+
+        self.sim_a.stop_worker()
+        self.sim_b.stop_worker()
+
+        event.accept()

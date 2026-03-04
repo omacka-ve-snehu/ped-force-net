@@ -71,6 +71,8 @@ class Simulation:
     def __init__(self, gt_scene = None, model = None):
         self.gt_scene = gt_scene
         self.pred_frames = {}
+        self.trajectories_gt = {}
+        self.trajectories_pred = {}
         self.model = model
         self.worker = None
 
@@ -81,24 +83,17 @@ class Simulation:
         self.fde_map = {}
 
     def reset_pred_frames(self):
-        if self.worker and self.worker.isRunning():
-            self.worker.stop()
-            self.worker.wait()
+        self.stop_worker()
         self.__init__(self.gt_scene, self.model)
 
     def load_scene(self, dataset_path, scene_file, fdm_win_size=20, rotate=0.0):
-        if self.worker and self.worker.isRunning():
-            self.worker.stop()
-            self.worker.wait()
-
+        self.stop_worker()
         self.__init__(model=self.model)
         self.gt_scene, _ = load_scene(dataset_path, scene_file, None, fdm_win_size=fdm_win_size, rotate=rotate, print_progress=False)
         self.gt_scene = self.gt_scene.approximate_accelerations(n_window_elements=fdm_win_size, fdm_method="central", print_progress=False)
 
     def load_model(self, model_path, model_type):
-        if self.worker and self.worker.isRunning():
-            self.worker.stop()
-            self.worker.wait()
+        self.stop_worker()
 
         if self.model:
             del self.model
@@ -112,12 +107,26 @@ class Simulation:
             device = "cuda" if torch.cuda.is_available() else "cpu"
             self.model = load_model(Path(model_path).parent, Path(model_path).name, model_type, device=device)
 
+    def is_worker_running(self):
+        if self.worker is None: return False
+        try:
+            return self.worker.isRunning()
+        except RuntimeError:
+            return False
+
+    def stop_worker(self):
+        if self.worker:
+            try:
+                if self.worker.isRunning():
+                    self.worker.stop()
+                    self.worker.wait()
+            except RuntimeError:
+                return
+            self.worker = None
+
     def start_simulation_async(self, steps, on_frame_callback, on_finished_callback):
         if not self.model or not self.gt_scene: return
-
-        if self.worker and self.worker.isRunning():
-            self.worker.stop()
-            self.worker.wait()
+        self.stop_worker()
 
         self.pred_frames = {}
         self.ade = []
@@ -130,6 +139,7 @@ class Simulation:
         self.worker.frame_generated.connect(self.handle_new_frame)
         self.worker.frame_generated.connect(on_frame_callback)  # Hook for UI update
         self.worker.finished.connect(on_finished_callback)
+        self.worker.finished.connect(self.worker.deleteLater)
         self.worker.start()
 
     def handle_new_frame(self, frame_num, frame_obj):
