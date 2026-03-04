@@ -176,9 +176,9 @@ class BatchedFrames:
         C = p1[:, None, :, :]
         D = p2[:, None, :, :]
 
-        intersects = (orientation(A, B, C) * orientation(A, B, D) < -epsilon) & \
-                     (orientation(C, D, A) * orientation(C, D, B) < -epsilon)
-        num_intersections = intersects.sum(dim=2)  # (batch_size, n_line_obstacles)
+        intersects = (orientation(A, B, C) * orientation(A, B, D) < 0) & \
+                     (orientation(C, D, A) * orientation(C, D, B) < 0)
+        num_intersections = intersects.sum(dim=2, dtype=torch.int32)  # (batch_size, n_line_obstacles)
         visibility_mask = (num_intersections == 0)
 
         if return_signed_mask:
@@ -234,7 +234,7 @@ class BatchedFrames:
             return_distances
         )
         interaction = (interaction_features, self.other_mask[:,self.step,:])
-        obstacle = (obstacle_features, self.obstacles_mask * visibility_mask.abs())
+        obstacle = (obstacle_features, self.obstacles_mask * visibility_mask.abs().to(dtype=torch.bool))
         features = (individual_features, interaction, obstacle)
         if return_distances:
             interaction_distances = interaction_features[:, :, 0]
