@@ -24,14 +24,14 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         self,
         scenes: Scenes,
         pred_horizon: float,
-        dtype: torch.dtype,
+        dtype: torch.dtype = torch.float32,
         print_progress: bool = True,
-        rotation_augmentation: int = 0
+        augmentation: int = 0
     ):
         self.pred_horizon = pred_horizon
         self.dtype = dtype
         self.print_progress = print_progress
-        self.rotation_augmentation = rotation_augmentation
+        self.augmentation = augmentation
         self.scene_info = TensorDict({}, batch_size=[])
         self.samples = self._compute_samples(scenes)
 
@@ -130,15 +130,15 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             for traj in scene.frames.to_trajectories().values():
                 total_samples += len(traj.get_frames_with_valid_predecessors(pred_steps + 1, scene.frame_step))
 
-        if self.rotation_augmentation > 0:
-            total_samples += (self.rotation_augmentation - 1) * total_samples
+        if self.augmentation > 0:
+            total_samples += (self.augmentation - 1) * total_samples
 
         if self.print_progress:
             sample_pbar = tqdm(total=total_samples, desc="Precalculating samples")
 
         samples = np.zeros((total_samples, 4), dtype=np.int16)
         samples_index = 0
-        samples_index_step = max(1, self.rotation_augmentation)
+        samples_index_step = max(1, self.augmentation)
         for scene_index, (scene_id, scene) in enumerate(scenes.items()):
             f_step = scene.frame_step
             delta_time = f_step / scene.fps
@@ -257,13 +257,15 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             batched_velocities = batched_velocities[:,:,:max_persons_batch - 1]
             batched_persons_mask = batched_persons_mask[:,:,:max_persons_batch - 1]
 
-        if self.rotation_augmentation > 0:
+        if self.augmentation > 0:
             angles = 2 * np.pi * torch.rand((batch_size,), dtype=torch.float32)
+            flips = -1 * (torch.rand((batch_size,)) > 0.5)
             cos_angles = torch.cos(angles)
             sin_angles = torch.sin(angles)
+
             r_mat = torch.stack([
-                torch.stack([cos_angles, -sin_angles], dim=1),
-                torch.stack([sin_angles, cos_angles], dim=1)
+                torch.stack([flips * cos_angles, -sin_angles], dim=1),
+                torch.stack([flips * sin_angles, cos_angles], dim=1)
             ], dim=1).to(self.dtype)    # shape (B, 2, 2)
 
             batched_positions = torch.einsum('bxy,btpy->btpx', r_mat, batched_positions)
@@ -342,7 +344,7 @@ class SceneBatchSampler(torch.utils.data.Sampler):
         data_source: 'TorchSceneDataset',
         batch_size: int,
         shuffle: bool = False,
-        drop_last: bool = False,
+        drop_last: bool = True,
         generator: torch.Generator = None
     ):
         self.batch_size = batch_size

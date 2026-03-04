@@ -39,8 +39,8 @@ parser.add_argument("--redirect_output", action="store_true", help="Redirect std
 parser.add_argument("--num_workers", required=False, type=int, default=0, help="Number of processes to use during data loading.")
 parser.add_argument("--prefetch_factor", required=False, type=int, help="Number of prefetched batches for dataloader.")
 parser.add_argument("--data_augmentation", required=False, type=int, default=0,
-                    help="Creates random rotation of samples during training, accepts integer values: \
-                        0 - no rotation, 1 - randomly rotates original data, 2 = creates two random rotations for each sample, etc.")
+                    help="Creates random rotation and flips of samples during training, accepts integer values: \
+                        0 - no augmentation, 1 - randomly rotates and/or flips original data, 2 = doubles the amount of (augmented) data, etc.")
 parser.add_argument("--torch_compile", action="store_true", help="Use torch.compile to speed up the training.")
 parser.add_argument("--collision_penalty", action="store_true", help="Add collision penalty to training loss during training.")
 parser.add_argument("--weighted_penalty", action="store_true", help="Weigh the collision penalty during training.")
@@ -121,7 +121,7 @@ def main(args: argparse.Namespace) -> None:
         )
     else:
         raise ValueError(f'No such model {args.model_type}')
-    
+
     model.keras_init(model)
     predictor = Predictor(
         model=model,
@@ -135,7 +135,7 @@ def main(args: argparse.Namespace) -> None:
         pred_horizon=args.pred_horizon,
         learning_rate=float(args.lr),
         epochs=args.epochs,
-        rotation_augmentation=args.data_augmentation,
+        augmentation=args.data_augmentation,
         metrics=metrics,
         num_workers=args.num_workers,
         prefetch_factor=args.prefetch_factor,
