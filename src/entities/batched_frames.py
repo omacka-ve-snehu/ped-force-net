@@ -1,6 +1,9 @@
 import torch
 import numpy as np
 
+def orientation(a, b, c) -> torch.Tensor:
+    return (c[..., 1] - a[..., 1]) * (b[..., 0] - a[..., 0]) - (b[..., 1] - a[..., 1]) * (c[..., 0] - a[..., 0])
+
 class BatchedFrames:
     def __init__(
         self,
@@ -69,7 +72,6 @@ class BatchedFrames:
         if return_positions:
             features = torch.cat((
                 person_velocities,  # Velocity components (batch_size, 2)
-                #dists_to_goal,      # Distance to goal (batch_size, 1)
                 directions,         # Direction to goal components (batch_size, 2)
                 vel_towards_goal,    # Velocity towards goal (batch_size, 1)
                 person_positions
@@ -77,7 +79,6 @@ class BatchedFrames:
         else:
             features = torch.cat((
                 person_velocities,  # Velocity components (batch_size, 2)
-                #dists_to_goal,      # Distance to goal (batch_size, 1)
                 directions,         # Direction to goal components (batch_size, 2)
                 vel_towards_goal,    # Velocity towards goal (batch_size, 1)
             ), dim=1)  # Shape: (batch_size, 6)
@@ -86,9 +87,9 @@ class BatchedFrames:
     @staticmethod
     def get_individual_feature_mapping(return_positions: bool = False):
         if return_positions:
-            feature_names = ['vel_x', 'vel_y', 'goal_dist', 'goal_dir_x', 'goal_dir_y', 'goal_vel', 'pos_x', 'pos_y']
+            feature_names = ['vel_x', 'vel_y', 'goal_dir_x', 'goal_dir_y', 'goal_vel', 'pos_x', 'pos_y']
         else:
-            feature_names = ['vel_x', 'vel_y', 'goal_dist', 'goal_dir_x', 'goal_dir_y', 'goal_vel']
+            feature_names = ['vel_x', 'vel_y', 'goal_dir_x', 'goal_dir_y', 'goal_vel']
         return {name: index for index, name in enumerate(feature_names)}
 
     @staticmethod
@@ -109,6 +110,7 @@ class BatchedFrames:
         vel_diffs = (other_velocities - person_velocities[:, None, :])  # (batch_size, M, 2)
         relative_velocities = torch.norm(vel_diffs, dim=2, keepdim=True)  # (batch_size, M, 1)
         alignments = torch.sum(person_velocities[:, None, :] * directions, dim=2, keepdim=True)  # (batch_size, M, 1)
+
         interaction_features = torch.cat((
             distances,         # Distance (batch_size, M, 1)
             directions,        # Direction components (batch_size, M, 2)
@@ -130,29 +132,60 @@ class BatchedFrames:
     def compute_obstacle_features(
         person_positions: torch.Tensor,  # (batch_size, 2)
         line_obstacles: torch.Tensor,  # (batch_size, n_line_obstacles, 2, 2)
-        epsilon: float
-    ) -> torch.Tensor:
+        epsilon: float,
+        return_signed_mask: bool = False
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         p1 = line_obstacles[:, :, 0]  # (batch_size, n_line_obstacles, 2)
         p2 = line_obstacles[:, :, 1]  # (batch_size, n_line_obstacles, 2)
         p1_to_p2 = p2 - p1  # (batch_size, n_line_obstacles, 2)
 
         # Compute projections of the person onto the line segment
-        p1_to_person = person_positions[:, None, :] - p1  # (batch_size, n_line_obstacles, 2)
-        line_lengths_sq = torch.sum(p1_to_p2**2, dim=2, keepdim=True)  # (batch_size, n_line_obstacles, 1)
+        person_positions_exp = person_positions[:, None, :]  # (batch_size, 1, 2)
+        p1_to_person = person_positions_exp - p1  # (batch_size, n_line_obstacles, 2)
+        line_lengths_sq = torch.sum(p1_to_p2 ** 2, dim=2, keepdim=True)  # (batch_size, n_line_obstacles, 1)
         projections = torch.sum(p1_to_person * p1_to_p2, dim=2, keepdim=True) / (line_lengths_sq + epsilon)
         projections = torch.clamp(projections, min=0, max=1)  # Clamp to segment [0, 1]
         closest_points = p1 + projections * p1_to_p2  # (batch_size, n_line_obstacles, 2)
 
         # Combine p1, p2, and closest_points into a single tensor
-        all_points = torch.stack([closest_points, p1, p2], dim=2)  # (batch_size, n_line_obstacles, 3, 2)
-        person_positions_expanded = person_positions[:, None, None, :]  # (batch_size, 1, 1, 2)
-        diffs = all_points - person_positions_expanded  # (batch_size, n_line_obstacles, 3, 2)
-        dists = torch.norm(diffs, dim=3, keepdim=True)  # (batch_size, n_line_obstacles, 3, 1)
-        directions = diffs / (dists + epsilon)  # (batch_size, n_line_obstacles, 3, 2)
+        diff_closest = closest_points - person_positions_exp  # (batch_size, n, 2)
+        diff_p1 = p1 - person_positions_exp  # (batch_size, n, 2)
+        diff_p2 = p2 - person_positions_exp  # (batch_size, n, 2)
 
-        obstacle_features = torch.cat([dists, directions], dim=3)  # (batch_size, n_line_obstacles, 3, 3)
-        # Reshape to final output shape: (batch_size, n_line_obstacles, 9)
-        return obstacle_features.view(obstacle_features.size(0), obstacle_features.size(1), -1)  #either pass through mask here
+        dist_closest = torch.norm(diff_closest, dim=2, keepdim=True)  # (batch_size, n, 1)
+        dist_p1 = torch.norm(diff_p1, dim=2, keepdim=True)
+        dist_p2 = torch.norm(diff_p2, dim=2, keepdim=True)
+
+        dir_closest = diff_closest / (dist_closest + epsilon)
+        dir_p1 = diff_p1 / (dist_p1 + epsilon)
+        dir_p2 = diff_p2 / (dist_p2 + epsilon)
+
+        # Flatten to (batch_size, n, 9)
+        obstacle_features = torch.cat([
+            dist_closest, dir_closest,
+            dist_p1, dir_p1,
+            dist_p2, dir_p2,
+        ], dim=2)
+
+        # ray calculation
+        ray_target_projections = torch.clamp(projections, min=1e-6, max=1.0 - 1e-6)  # shrink wall segments to account for corner occlusion
+        ray_targets = p1 + ray_target_projections * p1_to_p2
+
+        A = person_positions[:, None, None, :]
+        B = ray_targets[:, :, None, :]
+        C = p1[:, None, :, :]
+        D = p2[:, None, :, :]
+
+        intersects = (orientation(A, B, C) * orientation(A, B, D) < -epsilon) & \
+                     (orientation(C, D, A) * orientation(C, D, B) < -epsilon)
+        num_intersections = intersects.sum(dim=2)  # (batch_size, n_line_obstacles)
+        visibility_mask = (num_intersections == 0)
+
+        if return_signed_mask:
+            signs = torch.sign(orientation(p1, p2, person_positions_exp))
+            return obstacle_features, signs * visibility_mask
+
+        return obstacle_features, visibility_mask
 
     @staticmethod
     def get_obstacle_feature_mapping():
@@ -194,17 +227,18 @@ class BatchedFrames:
             self.other_velocities[:,self.step,:,:],
             self.epsilon
         )
-        obstacle_features = self.compute_obstacle_features(
+        obstacle_features, visibility_mask = self.compute_obstacle_features(
             self.person_positions,
             self.obstacles,
-            self.epsilon
+            self.epsilon,
+            return_distances
         )
         interaction = (interaction_features, self.other_mask[:,self.step,:])
-        obstacle = (obstacle_features, self.obstacles_mask)
+        obstacle = (obstacle_features, self.obstacles_mask * visibility_mask.abs())
         features = (individual_features, interaction, obstacle)
         if return_distances:
             interaction_distances = interaction_features[:, :, 0]
-            obstacle_distances = obstacle_features[:, :, 0]
+            obstacle_distances = obstacle_features[:, :, 0] * visibility_mask
             return features, interaction_distances, obstacle_distances
         return features
 

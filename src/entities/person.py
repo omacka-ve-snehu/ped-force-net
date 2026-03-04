@@ -11,6 +11,7 @@ class Person:
     velocity: Optional[Velocity] = None
     acceleration: Optional[Acceleration] = None
     forces: Optional[ForceDecomposition] = None
+    obstacle_mask: Optional[list] = None
 
     def replace(self, **kwargs) -> "Person":
         """Return a copy of this Person with specified fields replaced."""
@@ -18,7 +19,7 @@ class Person:
 
     def normalized(
         self, 
-        pos_scale: Callable[[Point2D], Point2D] = lambda p: p, 
+        pos_scale: Callable[[Point2D], Point2D] = lambda p: p,
         vel_scale: Callable[[Velocity], Velocity] = lambda v: v, 
         acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a) -> "Person":
         return Person(
@@ -49,7 +50,8 @@ class Person:
             position=self.position,
             goal=self.goal,
             velocity=vel,
-            acceleration=self.acceleration
+            acceleration=self.acceleration,
+            obstacle_mask=self.obstacle_mask
         )
 
     def set_acceleration(self, acc: Acceleration) -> "Person":
@@ -58,7 +60,18 @@ class Person:
             position=self.position,
             goal=self.goal,
             velocity=self.velocity,
-            acceleration=acc
+            acceleration=acc,
+            obstacle_mask=self.obstacle_mask
+        )
+
+    def set_obstacle_mask(self, mask: list[bool]):
+        return Person(
+            id = self.id,
+            position=self.position,
+            goal=self.goal,
+            velocity=self.velocity,
+            acceleration=self.acceleration,
+            obstacle_mask=mask
         )
 
     def get_individual_features(self) -> list[float]:

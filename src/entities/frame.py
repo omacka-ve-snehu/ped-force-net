@@ -92,6 +92,23 @@ class Frame:
             obstacles=self.obstacles
         )
 
+    def set_obstacle_masks(self, masks: dict[int, list[bool]]) -> "Frame":
+        persons_to_update = {}
+        persons_to_keep = {}
+
+        for pid, person in self.persons.items():
+            if pid in masks:
+                persons_to_update[pid] = person.set_obstacle_mask(masks[pid])
+            else:
+                persons_to_keep[pid] = person
+
+        new_persons = {**persons_to_keep, **persons_to_update}
+        return Frame(
+            number=self.number,
+            persons=new_persons,
+            obstacles=self.obstacles
+        )
+
     def get_all_features(
         self, 
         person_id: int
@@ -159,7 +176,6 @@ class Frame:
         persons = {int(pid): Person.from_dict(pdict) for pid, pdict in data["persons"].items()}
         obstacles = [LineObstacle(Point2D.load(o["p1"]), Point2D.load(o["p2"])) for o in data["obstacles"]]
         return Frame(number=int(data["number"]), persons=persons, obstacles=obstacles)
-
 
 class Frames(OrderedDict[int, Frame]):
     def normalized(

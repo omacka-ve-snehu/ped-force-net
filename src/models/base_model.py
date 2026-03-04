@@ -18,11 +18,12 @@ class BaseModel(TrainableModule, ABC):
     ) -> torch.Tensor:
         pass
 
-    def forward(self, batched_frames: BatchedFrames) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def forward(self, batched_frames: BatchedFrames) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         pred_next_pos_all_steps = []
         if self.collision_penalty:
             agent_dists_all_steps = []
             obstacle_dists_all_steps = []
+            obstacle_masks_all_steps = []
             agent_dists, obstacle_dists = None, None
 
         for step in range(batched_frames.steps_count):
@@ -32,7 +33,7 @@ class BaseModel(TrainableModule, ABC):
                 features = batched_frames.compute_all_features()
 
             pred_accs = self.forward_single(*features)
-            pred_accs = pred_accs[0] if len(pred_accs) > 1 else pred_accs  # Handle models that return (total, components)
+            pred_accs = pred_accs[0] if isinstance(pred_accs, tuple) else pred_accs  # Handle models that return (total, components)
             new_pos, new_vel = self.apply_predictions(
                 cur_positions=batched_frames.person_positions,
                 cur_velocities=batched_frames.person_velocities,
@@ -47,15 +48,19 @@ class BaseModel(TrainableModule, ABC):
             if self.collision_penalty and step > 0:
                 agent_dists_all_steps.append(agent_dists)
                 obstacle_dists_all_steps.append(obstacle_dists)
+                obstacle_masks_all_steps.append(features[2][1])
 
         if self.collision_penalty:
-            _, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
+            features, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
             agent_dists_all_steps.append(agent_dists)
             obstacle_dists_all_steps.append(obstacle_dists)
+            obstacle_masks_all_steps.append(features[2][1])
             return (
                 torch.stack(pred_next_pos_all_steps, dim=1),
                 torch.stack(agent_dists_all_steps, dim=1),
-                torch.stack(obstacle_dists_all_steps, dim=1)
+                torch.stack(obstacle_dists_all_steps, dim=1),
+                torch.stack(obstacle_masks_all_steps, dim=1)
+
             )
         return torch.stack(pred_next_pos_all_steps, dim=1)
 
@@ -73,14 +78,21 @@ class BaseModel(TrainableModule, ABC):
             feats = xs.compute_all_features(self.return_positions_in_features)
             out = self.forward_single(*feats)
             total, comps = (out if isinstance(out, tuple) else (out, None))
+
             if isinstance(total, list): total = torch.stack(total)
             if as_numpy:
                 total = total.numpy(force=True)
                 if comps is not None: comps = tuple(c.numpy(force=True) for c in comps)
+                feats = tuple(f.numpy(force=True) if isinstance(f, torch.Tensor)
+                              else tuple(inner.numpy(force=True) for inner in f) for f in feats)
+
+            zipped_feats = zip(feats[0], zip(*feats[1]), zip(*feats[2]))
             return {
-                pid: {'total': t, 'desired': d, 'repulsive_agents': i, 'repulsive_obs': o}
-                for pid, t, d, i, o in zip(xs.person_ids, total,
-                                        *(comps or ( [None]*len(xs.person_ids), )*3))
+                pid: {'total': total, 'desired': desired, 'repulsive_agents': interaction, 'repulsive_obs': obstacle,
+                      'individual_features': ind_feat, 'interaction_features': int_feat, 'interaction_mask': int_mask,
+                      'obstacle_features': obs_feat, 'obstacle_mask': obs_mask}
+                for pid, total, desired, interaction, obstacle, (ind_feat, (int_feat, int_mask), (obs_feat, obs_mask))
+                in zip(xs.person_ids, total, *(comps or ([None] * len(xs.person_ids),) * 3), zipped_feats)
             }
 
     def predict(self, dataloader, as_numpy=True, device = None):
