@@ -78,7 +78,7 @@ class Scene:
         resulting_frames = [first_frame.remove_persons(prohibited_pids) if prohibited_pids else first_frame]
         delta_time = self.frame_step / self.fps
         finished_person_ids = set(prohibited_pids or [])
-        all_pids = set([pid for frame in self.frames.values() for pid in frame.persons.keys()])
+        all_pids = set([pid for frame in self.frames.values() for pid in frame.persons.keys() if frame.persons[pid].velocity])
 
         for cur_f_num in tqdm(range(first_f_num, last_f_num + 1, self.frame_step), desc="Calculating the simulation..."):
             frame = resulting_frames[-1]
