@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QApplica
                              QSizePolicy, QGroupBox, QPushButton, QListWidget,
                              QListWidgetItem, QFileDialog, QComboBox, QTabWidget,
                              QCheckBox, QSpinBox, QButtonGroup, QRadioButton,
-                             QGridLayout, QProgressBar, QSlider)
+                             QGridLayout, QProgressBar, QSlider, QDialogButtonBox, QDialog, QLineEdit)
 
 class SimulationCanvas(QWidget):
     def __init__(self, sim_a, sim_b):
@@ -372,29 +372,27 @@ class SceneSelectionList(FileBrowser):
         self.set_list_height(120)
 
 class ModelSelectionTab(FileBrowser):
-    model_selected = pyqtSignal(Path, str)
+    model_selected = pyqtSignal(Path)
 
     def __init__(self, initial_dir):
         super().__init__("", initial_dir, file_pattern="*.pth")
         self.set_list_height(100)
 
-        self.combo_type = QComboBox()
-        self.combo_type.addItems(["fusion_net", "social_force", "direct_net"])
-
-        self.layout.addWidget(QLabel("Model Type:"))
-        self.layout.addWidget(self.combo_type)
+        self.model_type = QLabel("Model Type: fusion_net")
+        self.layout.addWidget(self.model_type)
 
     def on_item_double_clicked(self, item):
         path_str = item.data(Qt.ItemDataRole.UserRole)
-        model_type = self.combo_type.currentText()
-        self.model_selected.emit(Path(path_str), model_type)
+        self.model_selected.emit(Path(path_str))
 
 class ModelSelectionGroup(QGroupBox):
-    model_load_requested = pyqtSignal(str, Path, str)
+    model_load_requested = pyqtSignal(str, Path)
 
-    def __init__(self, title="Model Selection", initial_dir=Path("./my_weights")):
+    def __init__(self, title="Model Selection", initial_dir=Path("./logs")):
         super().__init__(title)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
         self.tabs = QTabWidget()
         self.tab_a = ModelSelectionTab(initial_dir)
         self.tab_b = ModelSelectionTab(initial_dir)
@@ -402,11 +400,14 @@ class ModelSelectionGroup(QGroupBox):
         self.tabs.addTab(self.tab_b, "Model B")
         layout.addWidget(self.tabs)
 
-        self.tab_a.model_selected.connect(lambda p, t: self.model_load_requested.emit("A", p, t))
-        self.tab_b.model_selected.connect(lambda p, t: self.model_load_requested.emit("B", p, t))
+        self.tab_a.model_selected.connect(lambda p: self.model_load_requested.emit("A", p))
+        self.tab_b.model_selected.connect(lambda p: self.model_load_requested.emit("B", p))
 
     def highlight_item(self, tab_id, path):
         (self.tab_a if tab_id == "A" else self.tab_b).highlight_item(path)
+
+    def set_model_type(self, tab_id, model_type):
+        (self.tab_a.model_type if tab_id == "A" else self.tab_b.model_type).setText(f"Model Type: {model_type}")
 
 class VizOptions(QWidget):
     options_changed = pyqtSignal()
@@ -577,3 +578,49 @@ class Timeline(QWidget):
 
     def maximum(self):
         return self.slider.maximum()
+
+class SceneLoadDialog(QDialog):
+    def __init__(self, scene_name, reload, parent=None):
+        super().__init__(parent)
+        msg = "Reload" if reload else "Load"
+        self.setWindowTitle(f"{msg} Scene")
+
+        layout = QVBoxLayout(self)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetFixedSize)
+        layout.setContentsMargins(5, 5, 5, 5)
+
+        lbl = QLabel(f"{msg} scene: {scene_name}?")
+        lbl.setStyleSheet("font-weight: bold; margin-bottom: 5px;")
+        layout.addWidget(lbl)
+
+        rot_layout = QHBoxLayout()
+        rot_layout.addWidget(QLabel("Rotation (degrees):"))
+        self.rotation = QLineEdit()
+        self.rotation.setText("0.0")
+        self.rotation.setPlaceholderText("e.g., 45")
+        self.rotation.setFixedWidth(80)
+        rot_layout.addWidget(self.rotation)
+        rot_layout.addStretch()
+        layout.addLayout(rot_layout)
+
+        fdm_layout = QHBoxLayout()
+        fdm_layout.addWidget(QLabel("FDM Window Size:"))
+        self.fdm = QSpinBox()
+        self.fdm.setRange(1, 999)
+        self.fdm.setValue(12)
+        fdm_layout.addWidget(self.fdm)
+        fdm_layout.addStretch()
+        layout.addLayout(fdm_layout)
+
+        layout.addSpacing(10)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+    def get_values(self):
+        try:
+            rotation = float(self.rotation.text())
+        except ValueError:
+            rotation = 0.0
+        return rotation, self.fdm.value()

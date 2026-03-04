@@ -1,5 +1,6 @@
 from pathlib import Path
 import torch
+import gc
 from PyQt6.QtCore import QThread, pyqtSignal
 from utils.io_utils import load_scene, load_model
 
@@ -85,18 +86,28 @@ class Simulation:
             self.worker.wait()
         self.__init__(self.gt_scene, self.model)
 
-    def load_scene(self, dataset_path, scene_file):
+    def load_scene(self, dataset_path, scene_file, fdm_win_size=20, rotate=0.0):
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             self.worker.wait()
-        self.__init__(model = self.model)
-        self.gt_scene, _ = load_scene(dataset_path, scene_file, None, fdm_win_size=20, print_progress=False)
+
+        self.__init__(model=self.model)
+        self.gt_scene, _ = load_scene(dataset_path, scene_file, None, fdm_win_size=fdm_win_size, rotate=rotate, print_progress=False)
+        self.gt_scene = self.gt_scene.approximate_accelerations(n_window_elements=fdm_win_size, fdm_method="central", print_progress=False)
 
     def load_model(self, model_path, model_type):
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             self.worker.wait()
-        self.__init__(gt_scene = self.gt_scene)
+
+        if self.model:
+            del self.model
+            self.model = None
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        self.__init__(gt_scene=self.gt_scene)
         if model_type != "GT" and model_path:
             device = "cuda" if torch.cuda.is_available() else "cpu"
             self.model = load_model(Path(model_path).parent, Path(model_path).name, model_type, device=device)

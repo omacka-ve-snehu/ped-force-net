@@ -1,12 +1,14 @@
+import utils.constants as const
 from pathlib import Path
 from app.simulation import Simulation
 from app.custom_widgets import (SimulationCanvas, OverlayContainer,
                                 SceneSelectionList, ModelSelectionGroup,
-                                VizOptions, RadioButtonGroup, Timeline)
+                                VizOptions, RadioButtonGroup, Timeline,
+                                SceneLoadDialog)
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QPushButton, QLabel, QGroupBox, QMessageBox,
-                             QSlider)
+                             QInputDialog)
 
 class WindowApp(QMainWindow):
     def __init__(self):
@@ -52,8 +54,8 @@ class WindowApp(QMainWindow):
         # Metrics
         self.lbl_metrics_a = QLabel("ADE: - | FDE: -")
         self.lbl_metrics_b = QLabel("ADE: - | FDE: -")
-        self.lbl_metrics_a.setStyleSheet("font-weight: bold; font-size: 14px; color: #00aaff;")
-        self.lbl_metrics_b.setStyleSheet("font-weight: bold; font-size: 14px; color: #7800ff")
+        self.lbl_metrics_a.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{const.MODEL_A_COLOR};")
+        self.lbl_metrics_b.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{const.MODEL_B_COLOR}")
 
         # Active View
         self.active_view_group = RadioButtonGroup("Active View",
@@ -112,11 +114,10 @@ class WindowApp(QMainWindow):
         self.canvas_overlay.show_loading("Load a scene to begin.")
 
     def reset_ui(self):
-        self.active_view_group.set_checked("Ground Truth")
-        self.overlay_view_group.set_checked("None")
+        self.viz_options.reset_to_default()
 
-        self.active_view_group.set_enabled(["Model A", "Model B"], False)
-        self.overlay_view_group.set_enabled(["Ground Truth" ,"Model A", "Model B"], False)
+        self.active_view_group.reset_to_default()
+        self.overlay_view_group.reset_to_default()
 
         self.canvas.set_active("GT")
         self.canvas.set_overlay("NONE")
@@ -125,44 +126,48 @@ class WindowApp(QMainWindow):
         self.sim_b.reset_pred_frames()
 
     def confirm_and_load_scene(self, file_path):
-        reply = QMessageBox.question(self, 'Confirm Load Scene', f"Load scene: {file_path.name}?",
-                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                     QMessageBox.StandardButton.No)
-        if reply == QMessageBox.StandardButton.Yes:
-            self.load_scene(file_path)
+        dialog = SceneLoadDialog(file_path.name, reload=file_path==self.cached_scene_path)
+        if dialog.exec():
+            rotation, fdm_win_size = dialog.get_values()
+            self.load_scene(file_path, fdm_win_size, rotation)
 
-    def confirm_and_load_model(self, tab_id, file_path, model_type):
-        reply = QMessageBox.question(self, 'Confirm Load Model', f"Load Model {tab_id}: {file_path.name}?",
-                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                     QMessageBox.StandardButton.No)
-        if reply == QMessageBox.StandardButton.Yes:
-            self.load_model(tab_id, file_path, model_type)
+    def confirm_and_load_model(self, tab_id, file_path):
+        model_types = ["fusion_net", "social_force", "direct_net"]
+        default_index = 0
 
-    def load_scene(self, file_path):
-        if file_path != self.cached_scene_path:
-            self.canvas_overlay.show_loading("Loading scene...")
-            self.cached_scene_path = file_path
-            self.reset_ui()
+        # Show input dialog with a dropdown
+        selected_type, ok = QInputDialog.getItem(
+            self,
+            'Confirm Load Model',
+            f"Load Model {tab_id}: {file_path.name}?\n\nSelect Model Type:",
+            model_types,
+            default_index,
+            False  # False means the user cannot type custom text
+        )
 
-            if self.playing:
-                self.toggle_playback()
+        # If the user clicked OK
+        if ok and selected_type:
+            self.load_model(tab_id, file_path, selected_type)
 
-            self.sim_a.load_scene(file_path.parent, file_path.name)
-            if self.sim_a.gt_scene:
-                self.sim_a.gt_scene = self.sim_a.gt_scene.approximate_accelerations(
-                    n_window_elements=12,
-                    fdm_method="central",
-                    print_progress=False
-                )
-                self.canvas.fit_scene(self.sim_a.gt_scene)
-                self.reset_timeline(len(self.sim_a.gt_scene.frames))
+    def load_scene(self, file_path, fdm_win_size, rotation):
+        self.canvas_overlay.show_loading("Loading scene...")
+        self.cached_scene_path = file_path
+        self.reset_ui()
 
-            self.sim_b.reset_pred_frames()
-            self.sim_b.gt_scene = self.sim_a.gt_scene
+        if self.playing:
+            self.toggle_playback()
 
-            self.scene_selector.highlight_item(file_path)
-            self.canvas.update()
-            self.canvas_overlay.hide_loading()
+        self.sim_a.load_scene(file_path.parent, file_path.name, fdm_win_size=fdm_win_size, rotate=rotation)
+        self.canvas.fit_scene(self.sim_a.gt_scene)
+        self.sync_timeline(reset=True)
+        self.seek(0)
+
+        self.sim_b.reset_pred_frames()
+        self.sim_b.gt_scene = self.sim_a.gt_scene
+
+        self.scene_selector.highlight_item(file_path)
+        self.canvas.update()
+        self.canvas_overlay.hide_loading()
 
     def load_model(self, tab_id, file_path, model_type):
         self.canvas_overlay.show_loading("Loading model...")
@@ -175,6 +180,7 @@ class WindowApp(QMainWindow):
             self.cached_weight_path_b = file_path
 
         self.model_selector.highlight_item(tab_id, file_path)
+        self.model_selector.set_model_type(tab_id, model_type)
         self.stop_simulation(reset_cache=True)
 
         self.active_view_group.set_enabled(f"Model {tab_id}", False)
