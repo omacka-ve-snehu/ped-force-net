@@ -131,9 +131,9 @@ class Point2D:
 
     @staticmethod
     def calculate_average_change(points: list[T], delta_time: float, result_type: type[T]) -> T:
-        """Calculate the average change in x and y for a sequence of points over specified delta_times."""
+        """Calculate the average change in x and y for a sequence of points over a specified delta_time."""
         if len(points) < 2:
-            raise ValueError("Need at least two points, and delta_times should be one less than points.")
+            raise ValueError("Need at least two points.")
 
         dx_total, dy_total = 0.0, 0.0
         for i in range(1, len(points)):
@@ -159,9 +159,9 @@ class Point2D:
         """Reconstruct Point2D from a JSON dict."""
         return Point2D(float(data["x"]), float(data["y"]))
 
-
 @dataclass(frozen=True)
 class Velocity(Point2D):
+    """Dataclass representing velocity in a 2D space"""
     def __init__(self, x: Optional[Any] = None, y: Optional[float] = None, np_array: Optional[np.ndarray] = None):
         super().__init__(x=x, y=y, np_array=np_array)
 
@@ -172,6 +172,7 @@ class Velocity(Point2D):
 
 @dataclass(frozen=True)
 class Acceleration(Point2D):
+    """Dataclass representing acceleration in a 2D space"""
     def __init__(self, x: Optional[Any] = None, y: Optional[float] = None, np_array: Optional[np.ndarray] = None):
         super().__init__(x=x, y=y, np_array=np_array)
 
@@ -180,6 +181,7 @@ class Acceleration(Point2D):
         return Point2D.calculate_average_change(velocities, delta_time, Acceleration)
 
 def kinematic_equation(cur_positions: Any, cur_velocities: Any, cur_accelerations: Any, delta_times: Any) -> tuple[Any, Any]:
+    """Applies the kinematic update rule to infer new positions and velocities given accelerations."""
     next_positions = (
         cur_positions
         + cur_velocities * delta_times
@@ -192,6 +194,7 @@ def kinematic_equation(cur_positions: Any, cur_velocities: Any, cur_acceleration
     return next_positions, next_velocities
 
 def closest_point_on_line(point: Point2D, line_start: Point2D, line_end: Point2D, eps: float = 1e-6) -> Point2D:
+    """Helper function computing the orthogonal projection of a point onto a line."""
     line_vec = line_end - line_start
     point_vec = point - line_start
     line_len = line_vec.magnitude()
@@ -234,17 +237,13 @@ class ForceDecomposition:
 
 @dataclass(frozen=True)
 class Line2D:
+    """Simple dataclass representing a 2D line."""
     p1: Point2D
     p2: Point2D
 
     def dist(self, p: Point2D) -> float:
         if self.p1 == self.p2:
             return (p - self.p1).magnitude()
-        p1_to_p2 = self.p2 - self.p1
-        p1_to_p = p - self.p1
-        line_length_sq = np.sum(p1_to_p2.np_array ** 2)
-        projection = p1_to_p.dot(p1_to_p2) / line_length_sq
-        projection = max(0, min(1, projection))
-        closest_point = self.p1 + p1_to_p2 * projection
+        closest_point = closest_point_on_line(p, self.p1, self.p2)
 
         return (p - closest_point).magnitude()
