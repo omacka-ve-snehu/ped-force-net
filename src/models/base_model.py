@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 
 class BaseModel(TrainableModule, ABC):
     return_positions_in_features: bool = False
+    collision_penalty: bool = False
 
     @abstractmethod
     def forward_single(
@@ -60,7 +61,6 @@ class BaseModel(TrainableModule, ABC):
                 torch.stack(agent_dists_all_steps, dim=1),
                 torch.stack(obstacle_dists_all_steps, dim=1),
                 torch.stack(obstacle_masks_all_steps, dim=1)
-
             )
         return torch.stack(pred_next_pos_all_steps, dim=1)
 
@@ -107,14 +107,14 @@ class BaseModel(TrainableModule, ABC):
             predictions.update(self.predict_step(xs, as_numpy=as_numpy))
         return predictions
 
-    def _process_feature(self, x: torch.Tensor, layer: nn.Linear, mask: torch.Tensor) -> torch.Tensor:
+    def _process_feature(self, x: torch.Tensor, mlp: nn.Sequential, mask: torch.Tensor) -> torch.Tensor:
         """Pass interaction and environment features through trained neural network, return their transformation"""
         if x.numel() > 0:
-            x = F.relu(layer(x))
+            x = mlp(x)
             x = x * mask.unsqueeze(-1)
             return torch.sum(x, dim=1)
         else:
-            return torch.zeros(x.shape[0], layer.out_features, device=self.device)
+            return torch.zeros(x.shape[0], mlp.out_features, device=x.device)
 
     @staticmethod
     def _build_mlp(input_dim: int, hidden_dims: list[int], dropout: float) -> nn.Sequential:
@@ -122,9 +122,11 @@ class BaseModel(TrainableModule, ABC):
         for i, hidden_dim in enumerate(hidden_dims):
             layers.append(nn.Linear(input_dim if i == 0 else hidden_dims[i - 1], hidden_dim))
             layers.append(nn.ReLU())
-            if i != len(hidden_dims) - 1:
+            if i != len(hidden_dims) - 1 or dropout != 0.0:
                 layers.append(nn.Dropout(dropout))
-        return nn.Sequential(*layers)
+        mlp = nn.Sequential(*layers)
+        mlp.out_features = hidden_dims[-1]
+        return mlp
 
     @staticmethod
     @abstractmethod

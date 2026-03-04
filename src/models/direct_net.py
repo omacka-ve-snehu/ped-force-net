@@ -8,7 +8,7 @@ class DirectNet(BaseModel):
         individual_fts_dim: int, 
         interaction_fts_dim: int, 
         obstacle_fts_dim: int, 
-        hidden_dims: list[int],
+        hidden_dims: tuple[list[int], list[int]],
         dropout: float,
         torch_compile: bool = False
     ):
@@ -16,20 +16,21 @@ class DirectNet(BaseModel):
         self.individual_fts_dim = individual_fts_dim
         self.interaction_fts_dim = interaction_fts_dim
         self.obstacle_fts_dim = obstacle_fts_dim
+        hidden_dims = ([hidden_dims[0]], hidden_dims[1:]) if isinstance(hidden_dims, list) else hidden_dims
         self.hidden_dims = hidden_dims
         self.output_dim = 2
         self.dropout = dropout
 
-        self.fc_interaction = nn.Linear(interaction_fts_dim, hidden_dims[0])
-        self.fc_obstacle = nn.Linear(obstacle_fts_dim, hidden_dims[0])
+        self.fc_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0], 0.0)
+        self.fc_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0], 0.0)
 
         # make for hidden_dims of fcs
-        combined_input_dim = individual_fts_dim + 2 * hidden_dims[0]
-        self.fcs_combined = self._build_mlp(combined_input_dim, hidden_dims[1:], dropout)
-        self.output_layer = nn.Linear(hidden_dims[-1], self.output_dim)
+        combined_input_dim = individual_fts_dim + 2 * hidden_dims[0][-1]
+        self.fcs_combined = self._build_mlp(combined_input_dim, hidden_dims[1], dropout)
+        self.output_layer = nn.Linear(hidden_dims[1][-1], self.output_dim)
 
-        if torch_compile:
-            self.forward_single = torch.compile(self.forward_single, dynamic=True)
+        if torch_compile and torch.cuda.get_device_capability() >= (7, 0):
+            self.forward_single = torch.compile(self.forward_single, fullgraph=True)
 
     def forward_single(
         self, 
