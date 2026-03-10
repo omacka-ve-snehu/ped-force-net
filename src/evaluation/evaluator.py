@@ -152,10 +152,10 @@ class Evaluator:
             preds = predictor.predict(frame, return_decomposition=True)
 
             persons_with_forces = {
-                pid: person.set_acceleration(acc).replace(forces=forces)
+                pid: person.replace(**preds)
                 for pid, person in frame.persons.items()
-                for acc, forces in [preds.get(pid, (None, None))]
-                if acc is not None
+                for pred in [preds.get(pid, dict())]
+                if "acceleration" in pred
             }
 
             new_frames[t] = frame.__class__(

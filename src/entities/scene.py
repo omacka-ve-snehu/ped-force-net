@@ -67,7 +67,7 @@ class Scene:
 
     def simulate(
         self,
-        predict_acc_func: Callable[[Frame], dict[int, Acceleration]],
+        predict_acc_func: Callable[[Frame], dict[int, dict]],
         total_steps: int,
         goal_radius: float,
         prohibited_pids: Optional[list[int]] = None
@@ -82,8 +82,8 @@ class Scene:
 
         for cur_f_num in tqdm(range(first_f_num, last_f_num + 1, self.frame_step), desc="Calculating the simulation..."):
             frame = resulting_frames[-1]
-            acc_pred = predict_acc_func(frame)
-            frame = frame.set_accelerations(acc_pred)
+            pred = predict_acc_func(frame)
+            frame = frame.update_persons(pred)
             resulting_frames[-1] = frame  # resave the currect frame enriched with the accelerations
 
             next_frame = frame.apply_kinematic_equation(delta_time, self.frame_step)

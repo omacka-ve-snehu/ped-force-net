@@ -39,14 +39,8 @@ class SimulationWorker(QThread):
             ): break
 
             pred = self.model.predict(current_frame, return_visibility_masks=True)
-            acc_pred = {}
-            obs_mask = {}
-            for pid, item in pred.items():
-                acc_pred[pid] = item[0]
-                obs_mask[pid] = item[1]
 
-            current_frame = current_frame.set_accelerations(acc_pred)
-            current_frame = current_frame.set_obstacle_masks(obs_mask)
+            current_frame = current_frame.update_persons(pred)
             curr_f_num = first_f_num + i * frame_step
             self.frame_generated.emit(curr_f_num, current_frame)
 
