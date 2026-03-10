@@ -96,11 +96,11 @@ def main(args: argparse.Namespace) -> None:
     for dataset_name, scenes in val_dataset_index.items():
         val_loaders.append(JulichDatasetLoader(scenes, dataset_name))
 
-    train_dataset = SceneDataset.from_loaders(train_loaders)
-    val_dataset = SceneDataset.from_loaders(val_loaders)
+    train_dataset = SceneDataset.from_loaders(train_loaders, not args.redirect_output)
+    val_dataset = SceneDataset.from_loaders(val_loaders, not args.redirect_output)
 
-    train_dataset = train_dataset.approximate_velocities(args.fdm_win_size, "backward")
-    val_dataset = val_dataset.approximate_velocities(args.fdm_win_size, "backward")
+    train_dataset = train_dataset.approximate_velocities(args.fdm_win_size, "backward", not args.redirect_output)
+    val_dataset = val_dataset.approximate_velocities(args.fdm_win_size, "backward", not args.redirect_output)
 
     metrics = {
         'MAE_all': torchmetrics.MeanAbsoluteError(),
@@ -144,7 +144,8 @@ def main(args: argparse.Namespace) -> None:
         prefetch_factor=args.prefetch_factor,
         collision_penalty=args.collision_penalty,
         agent_coll_thr=args.agent_coll_threshold,
-        obstacle_coll_thr=args.obstacle_coll_threshold
+        obstacle_coll_thr=args.obstacle_coll_threshold,
+        print_progress=not args.redirect_output,
     )
 
 if __name__ == "__main__":

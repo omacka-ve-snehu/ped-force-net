@@ -88,7 +88,7 @@ class TrainableModule(torch.nn.Module):
             for step, (xs_tuple, ys) in enumerate(data_and_progress):
                 xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
                 ys = ys.to(self.device, non_blocking=True)
-                if step%25 == 0:
+                if verbose == 1 and step%25 == 0:
                     logs = self.train_step(xs, ys, return_logs=True)
                     message = [epoch_message] + [f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()]
                     data_and_progress.set_description(" ".join(message), refresh=False)

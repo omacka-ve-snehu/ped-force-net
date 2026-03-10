@@ -42,12 +42,13 @@ class Predictor:
         collision_penalty: bool = False,
         agent_coll_thr: float = 0.2,
         obstacle_coll_thr: float = 0.07,
+        print_progress: bool = True,
     ) -> dict[str, torch.Tensor]:
         if loss != "mse":
             raise ValueError(f"Loss {loss} not supported")
 
-        train_dataset = TorchSceneDataset(train_data, pred_horizon, augmentation=augmentation)
-        eval_dataset = TorchSceneDataset(val_data, pred_horizon)
+        train_dataset = TorchSceneDataset(train_data, pred_horizon, augmentation=augmentation, print_progress=print_progress)
+        eval_dataset = TorchSceneDataset(val_data, pred_horizon, print_progress=print_progress)
 
         train_sampler = SceneBatchSampler(
             data_source=train_dataset,
@@ -97,7 +98,8 @@ class Predictor:
             train_loader, 
             epochs=epochs, 
             dev=eval_loader, 
-            callbacks=[save_model_func]
+            callbacks=[save_model_func],
+            verbose=1 if print_progress else 2
         )
 
         return logs
