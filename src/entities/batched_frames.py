@@ -235,9 +235,9 @@ class BatchedFrames:
     def compute_all_features(
         self,
         return_positions: bool = False,
-        return_distances: bool = False
-    ) -> (tuple[tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]], torch.Tensor, torch.Tensor] |
-          tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]):
+        return_distances: bool = False,
+        return_visible_obstacles: bool = False
+    ) -> tuple:
         """
         Returns preprocessed tensor features. 
         
@@ -263,15 +263,20 @@ class BatchedFrames:
             self.person_positions,
             self.obstacles,
             self.epsilon,
-            return_distances
+            return_distances,
+            return_visible_obstacles
         )
         interaction = (interaction_features, self.other_mask[:,self.step,:])
-        obstacle = (obstacle_features, self.obstacles_mask * visibility_mask.abs().to(dtype=torch.bool))
+        obstacle = (obstacle_features[0] if return_visible_obstacles else obstacle_features,
+                    self.obstacles_mask * visibility_mask.abs().to(dtype=torch.bool))
         features = (individual_features, interaction, obstacle)
         if return_distances:
             interaction_distances = interaction_features[:, :, 0]
             obstacle_distances = obstacle_features[:, :, 0] * visibility_mask
             return features, interaction_distances, obstacle_distances
+
+        if return_visible_obstacles:
+            return features, obstacle_features[1]
         return features
 
     def get_delta_times(self) -> torch.Tensor:

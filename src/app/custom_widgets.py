@@ -213,14 +213,17 @@ class SimulationCanvas(QWidget):
     def draw_obstacles(self, qp, frame):
         qp.setPen(QPen(QColor("#666666"), 3))
         for idx, obs in enumerate(frame.obstacles):
-            p1 = self.world_to_screen(obs.p1)
-            p2 = self.world_to_screen(obs.p2)
             if (self.filter_pid != -1 and
                 frame.persons[self.filter_pid].obstacle_mask is not None and
                 frame.persons[self.filter_pid].obstacle_mask[idx]):
+                obs = frame.persons[self.filter_pid].visible_obstacles[idx]
+                p1 = self.world_to_screen(obs.p1)
+                p2 = self.world_to_screen(obs.p2)
                 qp.setPen(QPen(QColor("#FF0000"), 3))
                 qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
             else:
+                p1 = self.world_to_screen(obs.p1)
+                p2 = self.world_to_screen(obs.p2)
                 qp.setPen(QPen(QColor("#666666"), 3))
                 qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
 
