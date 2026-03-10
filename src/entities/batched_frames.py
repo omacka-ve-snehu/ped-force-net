@@ -1,7 +1,7 @@
 import torch
 import numpy as np
 
-def orientation(a, b, c) -> torch.Tensor:
+def orientation(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
     return (c[..., 1] - a[..., 1]) * (b[..., 0] - a[..., 0]) - (b[..., 1] - a[..., 1]) * (c[..., 0] - a[..., 0])
 
 class BatchedFrames:
@@ -130,60 +130,92 @@ class BatchedFrames:
 
     @staticmethod
     def compute_obstacle_features(
-        person_positions: torch.Tensor,  # (batch_size, 2)
-        line_obstacles: torch.Tensor,  # (batch_size, n_line_obstacles, 2, 2)
-        epsilon: float,
-        return_signed_mask: bool = False
+            person_positions: torch.Tensor,  # (batch_size, 2)
+            line_obstacles: torch.Tensor,  # (batch_size, n_line_obstacles, 2, 2)
+            epsilon: float,
+            return_signed_mask: bool = False,
+            return_visible_obstacles: bool = False
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        B_size, N_walls = line_obstacles.shape[0], line_obstacles.shape[1]
+        device = line_obstacles.device
+
         p1 = line_obstacles[:, :, 0]  # (batch_size, n_line_obstacles, 2)
         p2 = line_obstacles[:, :, 1]  # (batch_size, n_line_obstacles, 2)
-        p1_to_p2 = p2 - p1  # (batch_size, n_line_obstacles, 2)
+        p1_to_p2 = p2 - p1
 
-        # Compute projections of the person onto the line segment
-        person_positions_exp = person_positions[:, None, :]  # (batch_size, 1, 2)
-        p1_to_person = person_positions_exp - p1  # (batch_size, n_line_obstacles, 2)
-        line_lengths_sq = torch.sum(p1_to_p2 ** 2, dim=2, keepdim=True)  # (batch_size, n_line_obstacles, 1)
-        projections = torch.sum(p1_to_person * p1_to_p2, dim=2, keepdim=True) / (line_lengths_sq + epsilon)
+        S = 30  # Wall discretization into 30 points
+        t = torch.linspace(0, 1, S, device=device).view(1, 1, S, 1)
+        wall_points = p1.unsqueeze(2) + t * p1_to_p2.unsqueeze(2)  # (batch_size, n_line_obstacles, s_points, 2)
+
+        person_positions_exp = person_positions.unsqueeze(1)
+        A = person_positions.view(B_size, 1, 1, 1, 2)
+
+        # Shrink the ray target 0.01% towards the pedestrian so the ray stops right before touching the wall, preventing self-occlusion artifacts.
+        ray_targets = wall_points - (wall_points - person_positions_exp.unsqueeze(2)) * 1e-4
+        B = ray_targets.unsqueeze(3)  # (batch_size, n_line_obstacles, s_points, 1, 2)
+
+        C = p1.view(B_size, 1, 1, N_walls, 2)
+        D = p2.view(B_size, 1, 1, N_walls, 2)
+
+        # Checks if ray (A -> B_ray) is intersected by occluder (C -> D)
+        intersects = (orientation(A, B, C) * orientation(A, B, D) < 0) & \
+                     (orientation(C, D, A) * orientation(C, D, B) < 0)
+
+        # A wall cannot occlude itself
+        eye = torch.eye(N_walls, dtype=torch.bool, device=device).view(1, N_walls, 1, N_walls)
+        intersects.masked_fill_(eye, False)
+
+        is_point_visible = ~(intersects.any(dim=-1))  # (batch_size, n_line_obstacles, s_points)
+
+        # Find the first and last index of visible points on a line segment
+        vis_int = is_point_visible.int()
+        first_vis_idx = torch.argmax(vis_int, dim=-1)  # (B, N)
+        last_vis_idx = (S - 1) - torch.argmax(vis_int.flip(dims=[-1]), dim=-1)
+
+        # Prevents a visible wall segment of length 0
+        visibility_mask = is_point_visible.any(dim=-1) & (first_vis_idx != last_vis_idx)  # (batch_size, n_line_obstacles)
+
+        # Find visible line segments
+        t_start = first_vis_idx.float() / (S - 1)
+        t_end = last_vis_idx.float() / (S - 1)
+
+        p1_vis = p1 + t_start.unsqueeze(-1) * p1_to_p2
+        p2_vis = p1 + t_end.unsqueeze(-1) * p1_to_p2
+
+        # Find the closest visible point
+        p1_to_p2_vis = p2_vis - p1_vis
+        p1_to_person_vis = person_positions_exp - p1_vis
+        line_lengths_sq = torch.sum(p1_to_p2_vis ** 2, dim=2, keepdim=True)
+        projections = torch.sum(p1_to_person_vis * p1_to_p2_vis, dim=2, keepdim=True) / (line_lengths_sq + epsilon)
         projections = torch.clamp(projections, min=0, max=1)  # Clamp to segment [0, 1]
-        closest_points = p1 + projections * p1_to_p2  # (batch_size, n_line_obstacles, 2)
+        closest_points_vis = p1_vis + projections * p1_to_p2_vis
 
-        # Combine p1, p2, and closest_points into a single tensor
-        diff_closest = closest_points - person_positions_exp  # (batch_size, n, 2)
-        diff_p1 = p1 - person_positions_exp  # (batch_size, n, 2)
-        diff_p2 = p2 - person_positions_exp  # (batch_size, n, 2)
+        # Compute obstacle features
+        diff_closest = closest_points_vis - person_positions_exp
+        diff_p1 = p1_vis - person_positions_exp
+        diff_p2 = p2_vis - person_positions_exp
 
-        dist_closest = torch.norm(diff_closest, dim=2, keepdim=True)  # (batch_size, n, 1)
-        dist_p1 = torch.norm(diff_p1, dim=2, keepdim=True)
-        dist_p2 = torch.norm(diff_p2, dim=2, keepdim=True)
+        dist_closest = torch.norm(diff_closest, dim=-1, keepdim=True)
+        dist_p1 = torch.norm(diff_p1, dim=-1, keepdim=True)
+        dist_p2 = torch.norm(diff_p2, dim=-1, keepdim=True)
 
         dir_closest = diff_closest / (dist_closest + epsilon)
         dir_p1 = diff_p1 / (dist_p1 + epsilon)
         dir_p2 = diff_p2 / (dist_p2 + epsilon)
 
-        # Flatten to (batch_size, n, 9)
         obstacle_features = torch.cat([
             dist_closest, dir_closest,
             dist_p1, dir_p1,
             dist_p2, dir_p2,
-        ], dim=2)
+        ], dim=-1)
 
-        # ray calculation
-        ray_target_projections = torch.clamp(projections, min=1e-6, max=1.0 - 1e-6)  # shrink wall segments to account for corner occlusion
-        ray_targets = p1 + ray_target_projections * p1_to_p2
-
-        A = person_positions[:, None, None, :]
-        B = ray_targets[:, :, None, :]
-        C = p1[:, None, :, :]
-        D = p2[:, None, :, :]
-
-        intersects = (orientation(A, B, C) * orientation(A, B, D) < 0) & \
-                     (orientation(C, D, A) * orientation(C, D, B) < 0)
-        num_intersections = intersects.sum(dim=2, dtype=torch.int32)  # (batch_size, n_line_obstacles)
-        visibility_mask = (num_intersections == 0)
+        if return_visible_obstacles:
+            visible_obstacles = torch.stack((p1_vis, p2_vis), dim=-2)
+            obstacle_features = (obstacle_features, visible_obstacles)
 
         if return_signed_mask:
-            signs = torch.sign(orientation(p1, p2, person_positions_exp))
-            return obstacle_features, signs * visibility_mask
+            signed_visibility_mask = visibility_mask * torch.sign(orientation(p1, p2, person_positions_exp))
+            return obstacle_features, signed_visibility_mask
 
         return obstacle_features, visibility_mask
 
