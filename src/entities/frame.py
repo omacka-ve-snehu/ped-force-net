@@ -75,34 +75,10 @@ class Frame:
             obstacles=self.obstacles
         )
 
-    def set_accelerations(self, accs: dict[int, Acceleration]) -> "Frame":
-        persons_to_update = {}
-        persons_to_keep = {}
-
-        for pid, person in self.persons.items():
-            if pid in accs:
-                persons_to_update[pid] = person.set_acceleration(accs[pid])
-            else:
-                persons_to_keep[pid] = person
-
-        new_persons = {**persons_to_keep, **persons_to_update}
-        return Frame(
-            number=self.number,
-            persons=new_persons,
-            obstacles=self.obstacles
-        )
-
-    def set_obstacle_masks(self, masks: dict[int, list[bool]]) -> "Frame":
-        persons_to_update = {}
-        persons_to_keep = {}
-
-        for pid, person in self.persons.items():
-            if pid in masks:
-                persons_to_update[pid] = person.set_obstacle_mask(masks[pid])
-            else:
-                persons_to_keep[pid] = person
-
-        new_persons = {**persons_to_keep, **persons_to_update}
+    def update_persons(self, updates: dict[int, dict]) -> "Frame":
+        new_persons = {
+            pid: (person.replace(**updates[pid]) if pid in updates else person) for pid, person in self.persons.items()
+        }
         return Frame(
             number=self.number,
             persons=new_persons,
@@ -272,8 +248,8 @@ class Trajectory:
         return Trajectory(
             person_id=self.person_id,
             records={
-                **{f_num: person.set_velocity(None) for f_num, person in self.records.items()},
-                **{f_num: self.records[f_num].set_velocity(vel) for f_num, vel in velocities.items()}
+                **{f_num: person.replace(velocity=None) for f_num, person in self.records.items()},
+                **{f_num: self.records[f_num].replace(velocity=vel) for f_num, vel in velocities.items()}
             }
         )
 
@@ -294,8 +270,8 @@ class Trajectory:
         return Trajectory(
             person_id=self.person_id,
             records={
-                **{f_num: person.set_acceleration(None) for f_num, person in self.records.items()},
-                **{f_num: self.records[f_num].set_acceleration(acc) for f_num, acc in accelerations.items()}
+                **{f_num: person.replace(acceleration=None) for f_num, person in self.records.items()},
+                **{f_num: self.records[f_num].replace(acceleration=acc) for f_num, acc in accelerations.items()}
             }
         )
 
