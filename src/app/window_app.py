@@ -1,4 +1,4 @@
-import utils.config as const
+import utils.config as config
 from pathlib import Path
 from app.simulation import Simulation
 from app.custom_widgets import (SimulationCanvas, OverlayContainer,
@@ -54,8 +54,8 @@ class WindowApp(QMainWindow):
         # Metrics
         self.lbl_metrics_a = QLabel("ADE: - | FDE: -")
         self.lbl_metrics_b = QLabel("ADE: - | FDE: -")
-        self.lbl_metrics_a.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{const.MODEL_A_COLOR};")
-        self.lbl_metrics_b.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{const.MODEL_B_COLOR}")
+        self.lbl_metrics_a.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{config.Constants.MODEL_A_COLOR};")
+        self.lbl_metrics_b.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{config.Constants.MODEL_B_COLOR}")
 
         # Active View
         self.active_view_group = RadioButtonGroup("Active View",

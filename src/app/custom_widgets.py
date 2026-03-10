@@ -1,5 +1,5 @@
 import math
-import utils.config as const
+from utils.config import Constants as const
 from pathlib import Path
 from entities.vector2d import Point2D
 from PyQt6.QtCore import Qt, pyqtSignal
