@@ -11,7 +11,7 @@ class FusionNet(BaseModel):
         obstacle_fts_dim: int,
         hidden_dims: tuple[list[int], list[int]],
         dropout: float,
-        torch_compile: bool = False
+        batch_norm: bool,
     ):
         super(FusionNet, self).__init__()
         self.individual_fts_dim = individual_fts_dim
@@ -21,13 +21,14 @@ class FusionNet(BaseModel):
         self.hidden_dims = hidden_dims
         self.output_dim = 2
         self.dropout = dropout
+        self.batch_norm = batch_norm
 
-        self.fc_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0], 0.0)
-        self.fc_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0], 0.0)
+        self.fc_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0], 0.0, False)
+        self.fc_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0], 0.0, False)
 
-        self.fcs_individual = self._build_mlp(individual_fts_dim, hidden_dims[1], dropout)
-        self.fcs_interaction = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], dropout)
-        self.fcs_obstacle = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], dropout)
+        self.fcs_individual = self._build_mlp(individual_fts_dim, hidden_dims[1], dropout, batch_norm)
+        self.fcs_interaction = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], dropout, batch_norm)
+        self.fcs_obstacle = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], dropout, batch_norm)
 
         self.fc_out_individual = nn.Linear(hidden_dims[1][-1], self.output_dim)
         self.fc_out_interaction = nn.Linear(hidden_dims[1][-1], self.output_dim)
@@ -63,7 +64,8 @@ class FusionNet(BaseModel):
             'interaction_fts_dim': self.interaction_fts_dim,
             'obstacle_fts_dim': self.obstacle_fts_dim,
             'hidden_dims': self.hidden_dims,
-            'dropout': self.dropout
+            'dropout': self.dropout,
+            'batch_norm': self.batch_norm
         }, path + '.pth')
 
     @staticmethod
@@ -74,13 +76,15 @@ class FusionNet(BaseModel):
         obstacle_fts_dim = checkpoint['obstacle_fts_dim']
         hidden_dims = checkpoint['hidden_dims']
         dropout = checkpoint['dropout']
+        batch_norm = checkpoint.get('batch_norm', False)
 
         model = FusionNet(
             individual_fts_dim=individual_fts_dim,
             interaction_fts_dim=interaction_fts_dim,
             obstacle_fts_dim=obstacle_fts_dim,
             hidden_dims=hidden_dims,
-            dropout=dropout
+            dropout=dropout,
+            batch_norm=batch_norm
         )
 
         model.load_state_dict(checkpoint['model_state_dict'], strict=False)

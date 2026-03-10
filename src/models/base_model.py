@@ -1,6 +1,5 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from entities.vector2d import kinematic_equation
 from entities.batched_frames import BatchedFrames
 from models.trainable_module import TrainableModule
@@ -120,10 +119,12 @@ class BaseModel(TrainableModule, ABC):
             return torch.zeros(x.shape[0], mlp.out_features, device=x.device)
 
     @staticmethod
-    def _build_mlp(input_dim: int, hidden_dims: list[int], dropout: float) -> nn.Sequential:
+    def _build_mlp(input_dim: int, hidden_dims: list[int], dropout: float, batch_norm: bool) -> nn.Sequential:
         layers = []
         for i, hidden_dim in enumerate(hidden_dims):
             layers.append(nn.Linear(input_dim if i == 0 else hidden_dims[i - 1], hidden_dim))
+            if batch_norm:
+                layers.append(nn.BatchNorm1d(hidden_dim))
             layers.append(nn.ReLU())
             if i != len(hidden_dims) - 1 or dropout != 0.0:
                 layers.append(nn.Dropout(dropout))

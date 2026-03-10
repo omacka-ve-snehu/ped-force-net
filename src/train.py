@@ -25,6 +25,7 @@ parser.add_argument("--hidden_dims", required=False, type=lambda x: tuple([list(
                     help="Hidden layer dimensions for the feature MLP and the model MLP respectively, separated by a dash as a comma-separated list  (e.g., 512-512,256).")
 parser.add_argument("--pred_horizon", required=True, type=float, default=0.5, help="Duration of the prediction horizon in seconds.")
 parser.add_argument("--dropout", required=False, type=float, default=0.0, help="Dropout rate for the model.")
+parser.add_argument("--batch_norm", action="store_true", help="Batch normalization for the model.")
 parser.add_argument("--dataset_folder", type=str, default="./data/datasets/julich_bottleneck_caserne",
                     help="Path to the dataset folder.")
 parser.add_argument("--train_scenes", required=False, type=lambda x: x.strip('[]').split(','),
@@ -120,7 +121,8 @@ def main(args: argparse.Namespace) -> None:
             interaction_features_dim,
             obstacle_features_dim,
             args.hidden_dims,
-            args.dropout
+            args.dropout,
+            args.batch_norm
         )
     else:
         raise ValueError(f'No such model {args.model_type}')
