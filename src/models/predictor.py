@@ -1,5 +1,6 @@
 import torch
 import os
+import utils.config as config
 from entities.vector2d import Acceleration, ForceDecomposition, Point2D
 from entities.obstacle import LineObstacle
 from entities.scene import Scenes
@@ -75,8 +76,13 @@ class Predictor:
             batch_sampler=eval_sampler
         )
 
+        foreach = True if self.device == "cuda" else False
+        optimizer = torch.optim.Adam(self.model.parameters(), lr=learning_rate, capturable=foreach, foreach=foreach, eps=1e-4)
+        if config.TORCH_COMPILE:
+            torch.compile(optimizer.step)
+
         self.model.configure(
-            optimizer=torch.optim.Adam(self.model.parameters(), lr=learning_rate),
+            optimizer=optimizer,
             device=self.device,
             logdir=self.logdir_path,
             loss=CollisionLoss(agent_coll_thr, obstacle_coll_thr) if collision_penalty else MSELoss(),

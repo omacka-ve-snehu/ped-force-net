@@ -282,6 +282,12 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             if gt_next_positions is not None:
                 gt_next_positions = torch.einsum('bxy,bty->btx', r_mat, gt_next_positions).contiguous()
 
+        torch._dynamo.mark_dynamic(batched_positions, [1, 2])
+        torch._dynamo.mark_dynamic(batched_velocities, [1, 2])
+        torch._dynamo.mark_dynamic(batched_persons_mask, [1, 2])
+        torch._dynamo.mark_dynamic(batched_obstacles, [1])
+        torch._dynamo.mark_dynamic(batched_obstacles_mask, [1])
+
         batched_features = (
             person_ids,
             delta_time,
@@ -346,7 +352,7 @@ class SceneBatchSampler(torch.utils.data.Sampler):
         data_source: 'TorchSceneDataset',
         batch_size: int,
         shuffle: bool = False,
-        drop_last: bool = False,
+        drop_last: bool = True,
         generator: torch.Generator = None
     ):
         self.batch_size = batch_size

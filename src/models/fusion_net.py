@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import utils.config as config
 from models.base_model import BaseModel
 
 class FusionNet(BaseModel):
@@ -32,7 +33,7 @@ class FusionNet(BaseModel):
         self.fc_out_interaction = nn.Linear(hidden_dims[1][-1], self.output_dim)
         self.fc_out_obstacle = nn.Linear(hidden_dims[1][-1], self.output_dim)
 
-        if torch_compile and torch.cuda.get_device_capability() >= (7, 0):
+        if config.TORCH_COMPILE:
             self.forward_single = torch.compile(self.forward_single, fullgraph=True)
 
     def forward_single(
@@ -84,5 +85,6 @@ class FusionNet(BaseModel):
 
         model.load_state_dict(checkpoint['model_state_dict'], strict=False)
         model.to(device)
+        model.device = device
 
         return model

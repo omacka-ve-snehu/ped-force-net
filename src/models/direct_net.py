@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import utils.config as config
 from models.base_model import BaseModel
 
 class DirectNet(BaseModel):
@@ -29,7 +30,7 @@ class DirectNet(BaseModel):
         self.fcs_combined = self._build_mlp(combined_input_dim, hidden_dims[1], dropout)
         self.output_layer = nn.Linear(hidden_dims[1][-1], self.output_dim)
 
-        if torch_compile and torch.cuda.get_device_capability() >= (7, 0):
+        if config.TORCH_COMPILE:
             self.forward_single = torch.compile(self.forward_single, fullgraph=True)
 
     def forward_single(
@@ -79,5 +80,6 @@ class DirectNet(BaseModel):
 
         model.load_state_dict(checkpoint['model_state_dict'], strict=False)
         model.to(device)
+        model.device = device
 
         return model

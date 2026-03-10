@@ -6,8 +6,10 @@ import re
 import sys
 import torch
 import numpy as np
+import utils.config as config
 from data.scene_dataset import SceneDataset
 from data.julich_dataset_loader import JulichDatasetLoader
+from entities.batched_frames import BatchedFrames
 from models.direct_net import DirectNet
 from models.fusion_net import FusionNet
 from models.predictor import Predictor
@@ -57,7 +59,9 @@ def main(args: argparse.Namespace) -> None:
         torch.multiprocessing.set_start_method("spawn", force=True)
 
     if args.torch_compile and torch.cuda.get_device_capability() >= (7, 0):
+        config.TORCH_COMPILER = True
         torch.set_float32_matmul_precision("high")
+        BatchedFrames.torch_compile()
 
     if not args.num_workers and args.prefetch_factor:
         raise ValueError("num_workers have to be specified when prefetch_factor is given.")
@@ -116,8 +120,7 @@ def main(args: argparse.Namespace) -> None:
             interaction_features_dim,
             obstacle_features_dim,
             args.hidden_dims,
-            args.dropout,
-            args.torch_compile
+            args.dropout
         )
     else:
         raise ValueError(f'No such model {args.model_type}')
@@ -140,9 +143,8 @@ def main(args: argparse.Namespace) -> None:
         num_workers=args.num_workers,
         prefetch_factor=args.prefetch_factor,
         collision_penalty=args.collision_penalty,
-        weighted_coll=args.weighted_penalty,
         agent_coll_thr=args.agent_coll_threshold,
-        obstacle_coll_thr=args.obstacle_coll_threshold,
+        obstacle_coll_thr=args.obstacle_coll_threshold
     )
 
 if __name__ == "__main__":

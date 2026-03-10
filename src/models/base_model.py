@@ -28,10 +28,11 @@ class BaseModel(TrainableModule, ABC):
             agent_dists, obstacle_dists = None, None
 
         for step in range(batched_frames.steps_count):
-            if self.collision_penalty and step > 0:
-                features, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
-            else:
-                features = batched_frames.compute_all_features()
+            with torch.autocast(device_type=str(self.device), enabled=False):
+                if self.collision_penalty and step > 0:
+                    features, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
+                else:
+                    features = batched_frames.compute_all_features()
 
             pred_accs = self.forward_single(*features)
             pred_accs = pred_accs[0] if isinstance(pred_accs, tuple) else pred_accs  # Handle models that return (total, components)

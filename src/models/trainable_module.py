@@ -46,6 +46,7 @@ class TrainableModule(torch.nn.Module):
         self.metrics = torchmetrics.MetricCollection(metrics)
         self.logdir, self._writers = logdir, {}
         self.device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device)
+        self.scaler = torch.amp.GradScaler(device=str(self.device))
         for k, v in kwargs.items():
             setattr(self, k, v)
 
@@ -111,14 +112,19 @@ class TrainableModule(torch.nn.Module):
         """An overridable method performing a single training step.
 
         A dictionary with the loss and metrics should be returned."""
-        self.zero_grad()
-        y_pred = self.forward(xs)
-        loss = self.compute_loss(y_pred, ys, xs)
-        loss.backward()
+        self.optimizer.zero_grad(set_to_none=True)
+        with torch.autocast(device_type=str(self.device), dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16):
+            y_pred = self.forward(xs)
+            loss = self.compute_loss(y_pred, ys, xs)
+        unscaled_loss = loss.detach()
+        self.scaler.scale(loss).backward()
+        self.scaler.unscale_(self.optimizer)
+        torch.nn.utils.clip_grad_norm_(self.parameters(), max_norm=1.0)
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
         with torch.no_grad():
-            self.optimizer.step()
             self.schedule is not None and self.schedule.step()
-            self.loss_metric.update(loss)
+            self.loss_metric.update(unscaled_loss)
             self.compute_metrics(y_pred, ys, xs)
             if return_logs:
                 logs = {"loss": self.loss_metric.compute()}

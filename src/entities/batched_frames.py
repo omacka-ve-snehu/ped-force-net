@@ -270,6 +270,12 @@ class BatchedFrames:
         obstacle = (obstacle_features[0] if return_visible_obstacles else obstacle_features,
                     self.obstacles_mask * visibility_mask.abs().to(dtype=torch.bool))
         features = (individual_features, interaction, obstacle)
+
+        torch._dynamo.mark_dynamic(interaction[0], 1)
+        torch._dynamo.mark_dynamic(interaction[1], 1)
+        torch._dynamo.mark_dynamic(obstacle[0], 1)
+        torch._dynamo.mark_dynamic(obstacle[1], 1)
+
         if return_distances:
             interaction_distances = interaction_features[:, :, 0]
             obstacle_distances = obstacle_features[:, :, 0] * visibility_mask
@@ -281,3 +287,15 @@ class BatchedFrames:
 
     def get_delta_times(self) -> torch.Tensor:
         return self.delta_times
+
+    @staticmethod
+    def torch_compile():
+        BatchedFrames.compute_individual_features = staticmethod(
+            torch.compile(BatchedFrames.compute_individual_features, fullgraph=True)
+        )
+        BatchedFrames.compute_interaction_features = staticmethod(
+            torch.compile(BatchedFrames.compute_interaction_features, fullgraph=True)
+        )
+        BatchedFrames.compute_obstacle_features = staticmethod(
+            torch.compile(BatchedFrames.compute_obstacle_features, fullgraph=True)
+        )
