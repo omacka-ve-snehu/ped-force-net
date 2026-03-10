@@ -1,4 +1,4 @@
-import utils.constants as const
+import utils.config as const
 from pathlib import Path
 from app.simulation import Simulation
 from app.custom_widgets import (SimulationCanvas, OverlayContainer,
