@@ -1,6 +1,7 @@
 import torch
 import os
-from entities.vector2d import Acceleration, ForceDecomposition
+from entities.vector2d import Acceleration, ForceDecomposition, Point2D
+from entities.obstacle import LineObstacle
 from entities.scene import Scenes
 from models.base_model import BaseModel
 from data.torch_dataset import TorchSceneDataset, SceneBatchSampler
@@ -38,7 +39,6 @@ class Predictor:
         num_workers: int = 0,
         prefetch_factor: int = 4,
         collision_penalty: bool = False,
-        weighted_coll: bool = False,
         agent_coll_thr: float = 0.2,
         obstacle_coll_thr: float = 0.07,
     ) -> dict[str, torch.Tensor]:
@@ -98,7 +98,7 @@ class Predictor:
 
     def predict(
         self, frame: Frame, return_decomposition: bool = False, return_visibility_masks: bool = False
-    ) -> dict[int, Acceleration] | dict[int, tuple[Acceleration, Optional[ForceDecomposition]]]:
+    ) -> dict[int, dict]:
         batch = TorchSceneDataset.prepare_prediction_batch(frame)
         if batch is None:
             return {}
@@ -108,22 +108,20 @@ class Predictor:
 
         predictions = {}
         for pid, pred in preds.items():
-            item = Acceleration(float(pred["total"][0]), float(pred["total"][1]))
+            prediction = dict()
+            prediction["acceleration"] = Acceleration(float(pred["total"][0]), float(pred["total"][1]))
 
             if return_decomposition and all(pred[x] is not None for x in ["desired", "repulsive_agents", "repulsive_obs"]):
-                decomposition = ForceDecomposition(
+                prediction["forces"] = ForceDecomposition(
                     desired=Acceleration(*map(float, pred["desired"])),
                     repulsive_agents=Acceleration(*map(float, pred["repulsive_agents"])),
                     repulsive_obs=Acceleration(*map(float, pred["repulsive_obs"]))
                 )
-                item = [item, decomposition]
 
             if return_visibility_masks:
-                obs_mask = pred["obstacle_mask"]
-                if isinstance(item, list):
-                    item.append(obs_mask)
-                else:
-                    item = [item, obs_mask]
-            predictions[pid] = item
+                prediction["obstacle_mask"] = pred["obstacle_mask"]
+                prediction["visible_obstacles"] = [LineObstacle(Point2D(l[0]), Point2D(l[1])) for l in pred["visible_obstacles"]]
+
+            predictions[pid] = prediction
 
         return predictions

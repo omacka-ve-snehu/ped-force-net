@@ -75,7 +75,8 @@ class BaseModel(TrainableModule, ABC):
 
     def predict_step(self, xs, as_numpy=True):
         with torch.no_grad():
-            feats = xs.compute_all_features(self.return_positions_in_features)
+            feats, visible_obstacles = xs.compute_all_features(self.return_positions_in_features,
+                                                               return_visible_obstacles=True)
             out = self.forward_single(*feats)
             total, comps = (out if isinstance(out, tuple) else (out, None))
 
@@ -85,14 +86,15 @@ class BaseModel(TrainableModule, ABC):
                 if comps is not None: comps = tuple(c.numpy(force=True) for c in comps)
                 feats = tuple(f.numpy(force=True) if isinstance(f, torch.Tensor)
                               else tuple(inner.numpy(force=True) for inner in f) for f in feats)
+                visible_obstacles = visible_obstacles.numpy(force=True)
 
             zipped_feats = zip(feats[0], zip(*feats[1]), zip(*feats[2]))
             return {
                 pid: {'total': total, 'desired': desired, 'repulsive_agents': interaction, 'repulsive_obs': obstacle,
                       'individual_features': ind_feat, 'interaction_features': int_feat, 'interaction_mask': int_mask,
-                      'obstacle_features': obs_feat, 'obstacle_mask': obs_mask}
-                for pid, total, desired, interaction, obstacle, (ind_feat, (int_feat, int_mask), (obs_feat, obs_mask))
-                in zip(xs.person_ids, total, *(comps or ([None] * len(xs.person_ids),) * 3), zipped_feats)
+                      'obstacle_features': obs_feat, 'obstacle_mask': obs_mask, 'visible_obstacles': visible_obs}
+                for pid, total, desired, interaction, obstacle, (ind_feat, (int_feat, int_mask), (obs_feat, obs_mask)), visible_obs
+                in zip(xs.person_ids, total, *(comps or ([None] * len(xs.person_ids),) * 3), zipped_feats, visible_obstacles)
             }
 
     def predict(self, dataloader, as_numpy=True, device = None):
