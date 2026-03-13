@@ -113,6 +113,10 @@ class TrainableModule(torch.nn.Module):
 
         A dictionary with the loss and metrics should be returned."""
         self.optimizer.zero_grad(set_to_none=True)
+        if getattr(self, "augmentation", 0) > 0:
+            ys = xs.apply_augmentation(ys)
+
+        self.optimizer.zero_grad(set_to_none=True)
         with torch.autocast(device_type=str(self.device), dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16):
             y_pred = self.forward(xs)
             loss = self.compute_loss(y_pred, ys, xs)

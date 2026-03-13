@@ -34,6 +34,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         self.augmentation = augmentation
         self.scene_info = TensorDict({}, batch_size=[])
         self.samples = self._compute_samples(scenes)
+        self.scene_info.share_memory_()
 
     @staticmethod
     def _compute_scene_info(scene: Scene) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -256,37 +257,6 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             batched_positions = batched_positions[:,:,:max_persons_batch - 1]   # resizes to match the max number of other persons   
             batched_velocities = batched_velocities[:,:,:max_persons_batch - 1]
             batched_persons_mask = batched_persons_mask[:,:,:max_persons_batch - 1]
-
-        if self.augmentation > 0:
-            angles = 2 * np.pi * torch.rand((batch_size,), dtype=torch.float32)
-            flips = torch.where(torch.rand((batch_size,)) > 0.5, -1.0, 1.0)
-            cos_angles = torch.cos(angles)
-            sin_angles = torch.sin(angles)
-
-            r_mat = torch.stack([
-                torch.stack([flips * cos_angles, -sin_angles], dim=1),
-                torch.stack([flips * sin_angles, cos_angles], dim=1)
-            ], dim=1).to(self.dtype)    # shape (B, 2, 2)
-
-            batched_positions = torch.einsum('bxy,btpy->btpx', r_mat, batched_positions)
-            batched_velocities = torch.einsum('bxy,btpy->btpx', r_mat, batched_velocities)
-
-            batched_obstacles = torch.einsum('bxy,boiy->boix', r_mat, batched_obstacles)
-            flip_indices = (flips < 0)
-            batched_obstacles[flip_indices] = batched_obstacles[flip_indices].flip(dims=[2])
-
-            focus_positions = torch.einsum('bxy,by->bx', r_mat, focus_positions)
-            focus_velocities = torch.einsum('bxy,by->bx', r_mat, focus_velocities)
-            focus_goals = torch.einsum('bxy,biy->bix', r_mat, focus_goals)
-
-            if gt_next_positions is not None:
-                gt_next_positions = torch.einsum('bxy,bty->btx', r_mat, gt_next_positions).contiguous()
-
-        torch._dynamo.mark_dynamic(batched_positions, [1, 2])
-        torch._dynamo.mark_dynamic(batched_velocities, [1, 2])
-        torch._dynamo.mark_dynamic(batched_persons_mask, [1, 2])
-        torch._dynamo.mark_dynamic(batched_obstacles, [1])
-        torch._dynamo.mark_dynamic(batched_obstacles_mask, [1])
 
         batched_features = (
             person_ids,

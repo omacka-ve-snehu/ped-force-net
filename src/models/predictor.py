@@ -65,6 +65,7 @@ class Predictor:
             num_workers=num_workers,
             prefetch_factor=None if num_workers == 0 else prefetch_factor,
             pin_memory=True,
+            persistent_workers=True,
             collate_fn=train_dataset.prepare_batch,
             batch_sampler=train_sampler
         )
@@ -89,6 +90,7 @@ class Predictor:
             loss=CollisionLoss(agent_coll_thr, obstacle_coll_thr) if collision_penalty else MSELoss(),
             metrics=metrics,
             collision_penalty=collision_penalty,
+            augmentation=augmentation,
         )
 
         def save_model_func(self: BaseModel, epoch: int, logs: dict[str, torch.Tensor]) -> None:
