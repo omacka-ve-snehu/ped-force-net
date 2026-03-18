@@ -48,6 +48,8 @@ parser.add_argument("--torch_compile", action="store_true", help="Use torch.comp
 parser.add_argument("--collision_penalty", action="store_true", help="Add collision penalty to training loss during training.")
 parser.add_argument("--agent_coll_threshold", required=False, type=float, default=0.2)
 parser.add_argument("--obstacle_coll_threshold", required=False, type=float, default=0.07)
+parser.add_argument("--feature_dropout", required=False, type=float, default=0.0)
+parser.add_argument("--layer_norm", action="store_true")
 
 def main(args: argparse.Namespace) -> None:
     if args.threads:
@@ -122,7 +124,9 @@ def main(args: argparse.Namespace) -> None:
             obstacle_features_dim,
             args.hidden_dims,
             args.dropout,
-            args.batch_norm
+            args.batch_norm,
+            args.feature_dropout,
+            args.layer_norm
         )
     else:
         raise ValueError(f'No such model {args.model_type}')

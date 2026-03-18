@@ -119,14 +119,16 @@ class BaseModel(TrainableModule, ABC):
             return torch.zeros(x.shape[0], mlp.out_features, device=x.device)
 
     @staticmethod
-    def _build_mlp(input_dim: int, hidden_dims: list[int], dropout: float, batch_norm: bool) -> nn.Sequential:
+    def _build_mlp(input_dim: int, hidden_dims: list[int], dropout: float, batch_norm: bool = False, layer_norm: bool = False) -> nn.Sequential:
         layers = []
         for i, hidden_dim in enumerate(hidden_dims):
             layers.append(nn.Linear(input_dim if i == 0 else hidden_dims[i - 1], hidden_dim))
             if batch_norm:
                 layers.append(nn.BatchNorm1d(hidden_dim))
+            elif layer_norm:
+                layers.append(nn.LayerNorm(hidden_dim))
             layers.append(nn.ReLU())
-            if i != len(hidden_dims) - 1 or dropout != 0.0:
+            if i != len(hidden_dims) - 1 and dropout != 0.0:
                 layers.append(nn.Dropout(dropout))
         mlp = nn.Sequential(*layers)
         mlp.out_features = hidden_dims[-1]
