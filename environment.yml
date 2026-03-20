@@ -15,11 +15,12 @@ dependencies:
   - tensorboard
   - opt-einsum
   - numpy
-  - pyqt
+  - pyqt6
   - matplotlib
   - pandas
   - imageio
   - tqdm
+  - shapely
   - pip
   - pip:
       - opencv-python
