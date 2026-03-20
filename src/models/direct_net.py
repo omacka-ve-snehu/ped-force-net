@@ -27,13 +27,12 @@ class DirectNet(BaseModel):
         self.feature_dropout = feature_dropout
         self.layer_norm = layer_norm
 
-        self.fc_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0], feature_dropout, layer_norm = layer_norm)
-        self.fc_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0], feature_dropout, layer_norm = layer_norm)
+        self._fcs_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0][:-1], hidden_dims[0][-1], feature_dropout, layer_norm=layer_norm)
+        self._fcs_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0][:-1], hidden_dims[0][-1], feature_dropout, layer_norm=layer_norm)
 
         # make for hidden_dims of fcs
         combined_input_dim = individual_fts_dim + 2 * hidden_dims[0][-1]
-        self.fcs_combined = self._build_mlp(combined_input_dim, hidden_dims[1], dropout, batch_norm = batch_norm)
-        self.output_layer = nn.Linear(hidden_dims[1][-1], self.output_dim)
+        self.fcs_combined = self._build_mlp(combined_input_dim, hidden_dims[1], self.output_dim, dropout, batch_norm=batch_norm)
 
         if config.TORCH_COMPILE:
             self.forward_single = torch.compile(self.forward_single, fullgraph=True)
@@ -49,11 +48,11 @@ class DirectNet(BaseModel):
         # x_obstacle.shape: [batch_size, k, obstacle_fts_dim]
         x_interaction, interaction_mask = interaction_features
         x_obstacle, obstacle_mask = obstacle_features
-        x_interaction = self._process_feature(x_interaction, self.fc_interaction, interaction_mask)
-        x_obstacle = self._process_feature(x_obstacle, self.fc_obstacle, obstacle_mask)
+        x_interaction = self._process_feature(x_interaction, self._fcs_interaction, interaction_mask)
+        x_obstacle = self._process_feature(x_obstacle, self._fcs_obstacle, obstacle_mask)
         combined_features = torch.cat([x_individual, x_interaction, x_obstacle], dim=-1)
         output = self.fcs_combined(combined_features)
-        output = self.output_layer(output)
+
         return output
 
     def save_model(self, path: str) -> None:
@@ -92,7 +91,7 @@ class DirectNet(BaseModel):
             layer_norm=layer_norm,
         )
 
-        model.load_state_dict(checkpoint['model_state_dict'], strict=False)
+        model.load_state_dict(checkpoint['model_state_dict'])
         model.to(device)
         model.device = device
 

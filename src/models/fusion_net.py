@@ -1,6 +1,4 @@
 import torch
-import torch.nn as nn
-
 import utils.config as config
 from models.base_model import BaseModel
 
@@ -28,16 +26,12 @@ class FusionNet(BaseModel):
         self.feature_dropout = feature_dropout
         self.layer_norm = layer_norm
 
-        self.fc_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0], feature_dropout, layer_norm = layer_norm)
-        self.fc_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0], feature_dropout, layer_norm = layer_norm)
+        self._fcs_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0][:-1], hidden_dims[0][-1], feature_dropout, layer_norm=layer_norm)
+        self._fcs_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0][:-1], hidden_dims[0][-1], feature_dropout, layer_norm=layer_norm)
 
-        self.fcs_individual = self._build_mlp(individual_fts_dim, hidden_dims[1], dropout, batch_norm = batch_norm)
-        self.fcs_interaction = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], dropout, batch_norm = batch_norm)
-        self.fcs_obstacle = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], dropout, batch_norm = batch_norm)
-
-        self.fc_out_individual = nn.Linear(hidden_dims[1][-1], self.output_dim)
-        self.fc_out_interaction = nn.Linear(hidden_dims[1][-1], self.output_dim)
-        self.fc_out_obstacle = nn.Linear(hidden_dims[1][-1], self.output_dim)
+        self.fcs_individual = self._build_mlp(individual_fts_dim, hidden_dims[1], self.output_dim, dropout, batch_norm=batch_norm)
+        self.fcs_interaction = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], self.output_dim, dropout, batch_norm=batch_norm)
+        self.fcs_obstacle = self._build_mlp(hidden_dims[0][-1], hidden_dims[1], self.output_dim, dropout, batch_norm=batch_norm)
 
         if config.TORCH_COMPILE:
             self.forward_single = torch.compile(self.forward_single, fullgraph=True)
@@ -53,12 +47,12 @@ class FusionNet(BaseModel):
         # x_obstacle.shape: [batch_size, k, obstacle_fts_dim]
         x_interaction, interaction_mask = interaction_features
         x_obstacle, obstacle_mask = obstacle_features
-        x_interaction = self._process_feature(x_interaction, self.fc_interaction, interaction_mask)
-        x_obstacle = self._process_feature(x_obstacle, self.fc_obstacle, obstacle_mask)
+        x_interaction = self._process_feature(x_interaction, self._fcs_interaction, interaction_mask)
+        x_obstacle = self._process_feature(x_obstacle, self._fcs_obstacle, obstacle_mask)
 
-        individual_out = self.fc_out_individual(self.fcs_individual(x_individual))
-        interaction_out = self.fc_out_interaction(self.fcs_interaction(x_interaction))
-        obstacle_out = self.fc_out_obstacle(self.fcs_obstacle(x_obstacle))
+        individual_out = self.fcs_individual(x_individual)
+        interaction_out = self.fcs_interaction(x_interaction)
+        obstacle_out = self.fcs_obstacle(x_obstacle)
 
         return individual_out + interaction_out + obstacle_out, (individual_out, interaction_out, obstacle_out)
 
@@ -98,7 +92,7 @@ class FusionNet(BaseModel):
             layer_norm=layer_norm,
         )
 
-        model.load_state_dict(checkpoint['model_state_dict'], strict=False)
+        model.load_state_dict(checkpoint['model_state_dict'])
         model.to(device)
         model.device = device
 
