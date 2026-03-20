@@ -247,3 +247,16 @@ class Line2D:
         closest_point = closest_point_on_line(p, self.p1, self.p2)
 
         return (p - closest_point).magnitude()
+
+    def save(self) -> dict:
+        return {
+            "p1": self.p1.save(),
+            "p2": self.p1.save(),
+        }
+
+    @staticmethod
+    def load(data: dict) -> "Line2D":
+        return Line2D(
+            p1=Point2D.load(data["p1"]),
+            p2=Point2D.load(data["p2"]),
+        )

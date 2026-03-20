@@ -42,22 +42,22 @@ class JulichDatasetLoader(BaseLoader):
         return metadata
 
     @staticmethod
-    def parse_file(path: str) -> list[tuple[int, int, float, float]]:
+    def parse_file(path: str, scale_conversion: float) -> list[tuple[int, int, float, float]]:
         parsed_data = []
         with open(path, 'r') as file:
             for line in file:
                 parts = line.strip().split()
                 person_id = int(parts[0])
                 frame_number = int(parts[1])
-                position_y = float(parts[2])
-                position_x = float(parts[3])
+                position_x = float(parts[2]) * scale_conversion
+                position_y = float(parts[3]) * scale_conversion
                 parsed_data.append((person_id, frame_number, position_x, position_y))
         return parsed_data
 
     @staticmethod
     def parse_point_string(point_str: str) -> Point2D:
         coords = point_str.strip(" ()").split(",")
-        return Point2D(float(coords[1]), float(coords[0]))
+        return Point2D(float(coords[0]), float(coords[1]))
 
     @staticmethod
     def parse_bounding_box(bounding_box_str: str, rotate: float) -> tuple[Point2D, Point2D]:
@@ -75,7 +75,7 @@ class JulichDatasetLoader(BaseLoader):
     def parse_goal_string(goal_str: str, rotate: float) -> Line2D:
         goal_stripped = goal_str.strip("()").split(",")
         if len(goal_stripped) == 2:
-            p = Point2D(float(goal_stripped[1]), float(goal_stripped[0])).rotate(rotate)
+            p = Point2D(float(goal_stripped[0]), float(goal_stripped[1])).rotate(rotate)
             return Line2D(p, p)
         goal_stripped = goal_str.strip("()").split("), (")
         p1 = JulichDatasetLoader.parse_point_string(goal_stripped[0]).rotate(rotate)
@@ -105,7 +105,7 @@ class JulichDatasetLoader(BaseLoader):
     def parse_polygon_string(polygon_str: str) -> list[list[Point2D]]:
         def parse_coordinates(coord_str: str) -> list[Point2D]:
             coord_pairs = coord_str.strip("()").split(", ")
-            points = [Point2D(float(y), float(x)) for x, y in (pair.split() for pair in coord_pairs)]
+            points = [Point2D(float(x), float(y)) for x, y in (pair.split() for pair in coord_pairs)]
             return points
         ring_strs = polygon_str.replace("POLYGON ((", "").replace("))", "").split("), (")
         rings = [parse_coordinates(ring) for ring in ring_strs]
@@ -119,7 +119,7 @@ class JulichDatasetLoader(BaseLoader):
             scale_conversion: float,
             rotate: float
     ) -> Frames:
-        parsed_file = JulichDatasetLoader.parse_file(path)
+        parsed_file = JulichDatasetLoader.parse_file(path, scale_conversion)
         parsed_file.sort(key=lambda item: (item[0], item[1]))
 
         last_positions = {item[0]: Point2D(item[2], item[3]) for item in parsed_file}
@@ -129,7 +129,7 @@ class JulichDatasetLoader(BaseLoader):
         for person_id, frame_number, x, y in parsed_file:
             trajectories_raw[person_id][frame_number] = Person(
                 id=person_id,
-                position=Point2D(x=x * scale_conversion, y=y * scale_conversion).rotate(rotate),
+                position=Point2D(x=x, y=y).rotate(rotate),
                 goal=person_goals[person_id]
             )
         trajectories = Trajectories({k: Trajectory(person_id=k, records=v) for k, v in trajectories_raw.items()})

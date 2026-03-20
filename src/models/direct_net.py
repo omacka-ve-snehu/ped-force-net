@@ -1,5 +1,4 @@
 import torch
-import torch.nn as nn
 import utils.config as config
 from models.base_model import BaseModel
 

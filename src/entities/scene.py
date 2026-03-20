@@ -1,8 +1,9 @@
 from dataclasses import dataclass
+from pathlib import Path
 from entities.vector2d import Point2D, Velocity, Acceleration
 from typing import Optional, Callable
 from tqdm import tqdm
-from entities.frame import Frames, Frame
+from entities.frame import Frames, Frame, Trajectories
 
 @dataclass(frozen=True)
 class Scene:
@@ -123,7 +124,7 @@ class Scene:
             tag=self.tag
         )
 
-    def to_json(self, path: str) -> None:
+    def to_json(self, path: str | Path) -> None:
         import json
         data = {
             "id": self.id,
@@ -132,11 +133,12 @@ class Scene:
             "bounding_box": [self.bounding_box[0].save(), self.bounding_box[1].save()],
             "frames": {str(k): f.to_dict() for k, f in self.frames.items()},
         }
+        path.parent.mkdir(exist_ok=True, parents=True)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
 
     @staticmethod
-    def from_json(path: str) -> "Scene":
+    def from_json(path: str | Path) -> "Scene":
         import json
         from entities.frame import Frame, Frames
         with open(path, "r", encoding="utf-8") as f:
@@ -147,6 +149,16 @@ class Scene:
             id=data["id"], frames=frames, bounding_box=bbox,
             fps=float(data["fps"]), frame_step=int(data.get("frame_step", 1))
         )
+
+    def to_txt(self, path: str | Path) -> None:
+        trajectories = self.frames.to_trajectories()
+        trajectories = sorted(trajectories.items(), key=lambda x: x[1].person_id)
+        trajectories = Trajectories(trajectories)
+        with open(path, "w") as f:
+            for trajectory in trajectories.values():
+                for frame_num, person in trajectory.records.items():
+                    line = f"{trajectory.person_id} {frame_num} {person.position.x} {person.position.y}"
+                    f.write(line + "\n")
 
 
 class Scenes(dict[str, Scene]):

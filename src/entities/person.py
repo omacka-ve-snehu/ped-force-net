@@ -73,7 +73,7 @@ class Person:
         return Person(
             id=int(data["id"]),
             position=Point2D.load(data["position"]),
-            goal=Point2D.load(data["goal"]),
+            goal=Line2D.load(data["goal"]),
             velocity=Velocity.load(data["velocity"]) if data["velocity"] else None,
             acceleration=Acceleration.load(data["acceleration"]) if data["acceleration"] else None,
             forces=ForceDecomposition.load(data.get("forces")) if data.get("forces") else None,  # 🆕
