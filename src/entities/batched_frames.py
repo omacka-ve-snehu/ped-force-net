@@ -13,7 +13,7 @@ class BatchedFrames:
         focus_persons_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
         other_persons_data: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
         obstacles_data: tuple[torch.Tensor, torch.Tensor],
-        epsilon: float = 1e-8,
+        epsilon: float = 1e-4,
     ):
         self.person_ids = person_ids        # ids are only used by model when predicting
         self.epsilon = epsilon
