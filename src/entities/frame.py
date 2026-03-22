@@ -25,10 +25,10 @@ class Frame:
                 person_id: person.normalized(pos_scale, vel_scale, acc_scale)
                 for person_id, person in self.persons.items()
             },
-            obstacles=[o.normalized(pos_scale, vel_scale, acc_scale) for o in self.obstacles]
+            obstacles=[o.normalized(pos_scale) for o in self.obstacles]
         )
 
-    def get_person_ids_outside(self, bounding_box: tuple[float, float]) -> list[int]:
+    def get_person_ids_outside(self, bounding_box: tuple[Point2D, Point2D]) -> list[int]:
         return [
             pid 
             for pid, person in self.persons.items() 

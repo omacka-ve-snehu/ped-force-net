@@ -34,7 +34,7 @@ class Scene:
         return Scene(
             id=self.id,
             frames=self.frames.normalized(pos_scale, vel_scale, acc_scale),
-            bounding_box=(pos_scale(self.bounding_box[0], pos_scale(self.bounding_box[1]))),
+            bounding_box=(pos_scale(self.bounding_box[0]), pos_scale(self.bounding_box[1])),
             fps=self.fps,
             frame_step=self.frame_step,
             tag=self.tag

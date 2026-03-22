@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass, field
-from typing import Optional, Union, TypeVar, Any
+from typing import Optional, Union, TypeVar, Any, Callable
 import torch
 import numpy as np
 
@@ -14,8 +14,6 @@ class Point2D:
         """
         A Point2D can be initialized by either a numpy array, provided positionally or by keyword or values x and y explicitly.
         """
-        coords = None
-        
         if np_array is not None:
             # NumPy array passed by keyword, e.g., Point2D(np_array = np.array(5.0, 10.0))
             if x is not None or y is not None:
@@ -69,11 +67,14 @@ class Point2D:
     def __sub__(self, other: Union[int, float, "Point2D"]) -> "Point2D":
         return self + (-other) 
 
-    def __mul__(self, scalar: float) -> "Point2D":
+    def __mul__(self, scalar: Union[int, float]) -> "Point2D":
         return self.__class__(self.np_array * scalar)
 
-    def __rmul__(self, scalar: float) -> "Point2D":
+    def __rmul__(self, scalar: Union[int, float]) -> "Point2D":
         return self.__mul__(scalar)
+
+    def __truediv__(self, scalar: Union[int, float]) -> "Point2D":
+        return self.__class__(self.np_array / scalar)
 
     def __neg__(self) -> "Point2D":
         return self.__class__(-self.np_array)
@@ -240,6 +241,12 @@ class Line2D:
     """Simple dataclass representing a 2D line."""
     p1: Point2D
     p2: Point2D
+
+    def normalized(self, pos_scale: Callable[[Point2D], Point2D] = lambda x: x) -> "Line2D":
+        return Line2D(
+            p1=pos_scale(self.p1),
+            p2=pos_scale(self.p2)
+        )
 
     def dist(self, p: Point2D) -> float:
         if self.p1 == self.p2:

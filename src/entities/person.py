@@ -26,7 +26,7 @@ class Person:
         return Person(
             id=self.id,
             position=pos_scale(self.position),
-            goal=pos_scale(self.goal),
+            goal=self.goal.normalized(pos_scale),
             velocity=vel_scale(self.velocity) if self.velocity else None,
             acceleration=acc_scale(self.acceleration) if self.acceleration else None
         )
