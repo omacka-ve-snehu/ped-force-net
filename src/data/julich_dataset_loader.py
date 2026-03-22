@@ -122,7 +122,7 @@ class JulichDatasetLoader(BaseLoader):
         parsed_file = JulichDatasetLoader.parse_file(path, scale_conversion)
         parsed_file.sort(key=lambda item: (item[0], item[1]))
 
-        last_positions = {item[0]: Point2D(item[2], item[3]) for item in parsed_file}
+        last_positions = {item[0]: Point2D(item[2], item[3]).rotate(rotate) for item in parsed_file}
         person_goals = JulichDatasetLoader.get_closest_goals(last_positions, goals)
 
         trajectories_raw = defaultdict(lambda: OrderedDict())
