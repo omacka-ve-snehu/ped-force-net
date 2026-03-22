@@ -4,6 +4,18 @@ import numpy as np
 def orientation(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor) -> torch.Tensor:
     return (c[..., 1] - a[..., 1]) * (b[..., 0] - a[..., 0]) - (b[..., 1] - a[..., 1]) * (c[..., 0] - a[..., 0])
 
+def calculate_closest_points(p1: torch.Tensor, p2: torch.Tensor, persons: torch.Tensor,
+                             epsilon: float) -> torch.Tensor:
+    p1_to_p2 = p2 - p1
+    p1_to_person = persons - p1
+
+    denominator = torch.sum(p1_to_p2 ** 2, dim=-1, keepdim=True)
+    projections = torch.sum(p1_to_person * p1_to_p2, dim=-1, keepdim=True) / (denominator + epsilon)
+    projections = torch.clamp(projections, min=0, max=1)
+
+    closest_points = p1 + projections * p1_to_p2
+    return closest_points
+
 class BatchedFrames:
     def __init__(
         self,
@@ -159,79 +171,147 @@ class BatchedFrames:
         return BatchedFrames.get_interaction_feature_mapping()[name]
 
     @staticmethod
-    def compute_obstacle_features(
-            person_positions: torch.Tensor,  # (batch_size, 2)
-            line_obstacles: torch.Tensor,  # (batch_size, n_line_obstacles, 2, 2)
-            epsilon: float,
-            return_signed_mask: bool = False,
-            return_visible_obstacles: bool = False
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        B_size, N_walls = line_obstacles.shape[0], line_obstacles.shape[1]
-        device = line_obstacles.device
+    def compute_corner_peeking(
+        p1: torch.Tensor,
+        p2: torch.Tensor,
+        person_positions: torch.Tensor,
+        is_p1_visible: torch.Tensor,
+        is_p2_visible: torch.Tensor,
+        visibility_mask: torch.Tensor,
+        epsilon: float
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        p1_to_p2 = p2 - p1
+        # Setup broadcasting to check CCW Adjacency (Using L1 norm for extreme speed)
+        p1_target = p1.unsqueeze(2)  # Targets (Hidden walls)
+        p2_target = p2.unsqueeze(2)
+        p1_occluder = p1.unsqueeze(1)  # Occluders (Visible walls)
+        p2_occluder = p2.unsqueeze(1)
 
-        p1 = line_obstacles[:, :, 0]  # (batch_size, n_line_obstacles, 2)
-        p2 = line_obstacles[:, :, 1]  # (batch_size, n_line_obstacles, 2)
+        # Peek from P1: Hidden Wall's P1 touches a VISIBLE P2 of another wall
+        touch_visible_p2 = (torch.abs(p1_target - p2_occluder).sum(dim=-1) < epsilon) & is_p2_visible
+        peek_p1 = touch_visible_p2.any(dim=-1) & ~visibility_mask
+
+        # Peek from P2: Hidden Wall's P2 touches a VISIBLE P1 of another wall
+        touch_visible_p1 = (torch.abs(p2_target - p1_occluder).sum(dim=-1) < epsilon) & is_p1_visible
+        peek_p2 = touch_visible_p1.any(dim=-1) & ~visibility_mask
+
+        # Create the small fake visible segments for the peeked walls
+        peek_dist = 0.15
+        wall_lengths = torch.norm(p1_to_p2, dim=-1, keepdim=True)
+        wall_dirs = p1_to_p2 / (wall_lengths + epsilon)
+        actual_peek = torch.clamp(wall_lengths, max=peek_dist)  # Prevent peeking past the wall's length
+
+        peek_radius = 1.0
+        closest_point = calculate_closest_points(p1, p2, person_positions, epsilon)
+        wall_dists = torch.norm(closest_point - person_positions, dim=-1)
+        is_close = wall_dists < peek_radius
+
+        # If peeking from p1, segment is [p1, p1 + peek]. If from p2, segment is [p2 - peek, p2].
+        p1_peek = torch.where(peek_p1.unsqueeze(-1), p1, p2 - actual_peek * wall_dirs)
+        p2_peek = torch.where(peek_p1.unsqueeze(-1), p1 + actual_peek * wall_dirs, p2)
+
+        # Merge the fake peek walls with the standard visibility arrays
+        is_peek = (peek_p1 | peek_p2) & is_close
+
+        return p1_peek, p2_peek, is_peek
+
+    @staticmethod
+    def compute_intersect_mask(
+        p1: torch.Tensor,
+        p2: torch.Tensor,
+        person_positions: torch.Tensor,
+        n_segments: int
+    ) -> torch.Tensor:
+        batch_size, n_walls = p1.shape[0], p1.shape[1]
         p1_to_p2 = p2 - p1
 
-        S = 30  # Wall discretization into 30 points
-        t = torch.linspace(0, 1, S, device=device).view(1, 1, S, 1)
-        wall_points = p1.unsqueeze(2) + t * p1_to_p2.unsqueeze(2)  # (batch_size, n_line_obstacles, s_points, 2)
-
-        person_positions_exp = person_positions.unsqueeze(1)
-        A = person_positions.view(B_size, 1, 1, 1, 2)
-
+        t = torch.linspace(0, 1, n_segments, device=p1.device).view(1, 1, n_segments, 1)
+        wall_points = p1.unsqueeze(2) + t * p1_to_p2.unsqueeze(2)
         # Shrink the ray target 0.01% towards the pedestrian so the ray stops right before touching the wall, preventing self-occlusion artifacts.
-        ray_targets = wall_points - (wall_points - person_positions_exp.unsqueeze(2)) * 1e-4
-        B = ray_targets.unsqueeze(3)  # (batch_size, n_line_obstacles, s_points, 1, 2)
+        ray_targets = wall_points - (wall_points - person_positions.unsqueeze(2)) * 1e-4
 
-        C = p1.view(B_size, 1, 1, N_walls, 2)
-        D = p2.view(B_size, 1, 1, N_walls, 2)
+        A = person_positions.view(batch_size, 1, 1, 1, 2)
+        B = ray_targets.unsqueeze(3)  # (batch_size, n_line_obstacles, s_points, 1, 2)
+        C = p1.view(batch_size, 1, 1, n_walls, 2)
+        D = p2.view(batch_size, 1, 1, n_walls, 2)
 
         # Checks if ray (A -> B_ray) is intersected by occluder (C -> D)
         intersects = (orientation(A, B, C) * orientation(A, B, D) < 0) & \
                      (orientation(C, D, A) * orientation(C, D, B) < 0)
 
         # A wall cannot occlude itself
-        eye = torch.eye(N_walls, dtype=torch.bool, device=device).view(1, N_walls, 1, N_walls)
+        eye = torch.eye(n_walls, dtype=torch.bool, device=p1.device).view(1, n_walls, 1, n_walls)
         intersects.masked_fill_(eye, False)
 
-        is_point_visible = ~(intersects.any(dim=-1))  # (batch_size, n_line_obstacles, s_points)
+        return intersects
+
+    @staticmethod
+    def compute_obstacle_truncation(
+        p1: torch.Tensor,
+        p2: torch.Tensor,
+        person_positions: torch.Tensor,
+        n_segments: int,
+        epsilon: float
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        p1_to_p2 = p2 - p1
+
+        intersects = BatchedFrames.compute_intersect_mask(p1, p2, person_positions, n_segments)
+        is_point_visible = ~(intersects.any(dim=-1))  # (batch_size, n_walls, s_points)
 
         # Find the first and last index of visible points on a line segment
         vis_int = is_point_visible.int()
-        first_vis_idx = torch.argmax(vis_int, dim=-1)  # (B, N)
-        last_vis_idx = (S - 1) - torch.argmax(vis_int.flip(dims=[-1]), dim=-1)
+        first_vis_idx = torch.argmax(vis_int, dim=-1)  # (batch_size, n_walls)
+        last_vis_idx = (n_segments - 1) - torch.argmax(vis_int.flip(dims=[-1]), dim=-1)
 
         # Prevents a visible wall segment of length 0
-        visibility_mask = is_point_visible.any(dim=-1) & (first_vis_idx != last_vis_idx)  # (batch_size, n_line_obstacles)
+        visibility_mask = is_point_visible.any(dim=-1) & (first_vis_idx != last_vis_idx)  # (batch_size, n_walls)
 
         # Find visible line segments
-        t_start = first_vis_idx.float() / (S - 1)
-        t_end = last_vis_idx.float() / (S - 1)
+        t_start = first_vis_idx.float() / (n_segments - 1)
+        t_end = last_vis_idx.float() / (n_segments - 1)
 
         p1_vis = p1 + t_start.unsqueeze(-1) * p1_to_p2
         p2_vis = p1 + t_end.unsqueeze(-1) * p1_to_p2
 
+        is_p1_visible = ((first_vis_idx == 0) & visibility_mask).unsqueeze(1)
+        is_p2_visible = ((last_vis_idx == n_segments - 1) & visibility_mask).unsqueeze(1)
+
+        p1_peek, p2_peek, is_peek = BatchedFrames.compute_corner_peeking(p1, p2, person_positions, is_p1_visible, is_p2_visible, visibility_mask, epsilon)
+
+        # Merge the fake peek walls with the standard visibility arrays
+        p1_vis = torch.where(is_peek.unsqueeze(-1), p1_peek, p1_vis)
+        p2_vis = torch.where(is_peek.unsqueeze(-1), p2_peek, p2_vis)
+        visibility_mask = visibility_mask | is_peek
+
+        return p1_vis, p2_vis, visibility_mask
+
+    @staticmethod
+    def compute_obstacle_features(
+        person_positions: torch.Tensor,  # (batch_size, 2)
+        line_obstacles: torch.Tensor,  # (batch_size, n_line_obstacles, 2, 2)
+        epsilon: float,
+        return_signed_mask: bool = False,
+        return_visible_obstacles: bool = False,
+        n_segments: int = 30
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        p1 = line_obstacles[:, :, 0]  # (batch_size, n_line_obstacles, 2)
+        p2 = line_obstacles[:, :, 1]  # (batch_size, n_line_obstacles, 2)
+        person_positions_exp = person_positions.unsqueeze(1)
+
+        p1_vis, p2_vis, visibility_mask = BatchedFrames.compute_obstacle_truncation(p1, p2, person_positions_exp, n_segments, epsilon)
+
         # Find the closest visible point
-        p1_to_p2_vis = p2_vis - p1_vis
-        p1_to_person_vis = person_positions_exp - p1_vis
-        line_lengths_sq = torch.sum(p1_to_p2_vis ** 2, dim=2, keepdim=True)
-        projections = torch.sum(p1_to_person_vis * p1_to_p2_vis, dim=2, keepdim=True) / (line_lengths_sq + epsilon)
-        projections = torch.clamp(projections, min=0, max=1)  # Clamp to segment [0, 1]
-        closest_points_vis = p1_vis + projections * p1_to_p2_vis
+        closest_points_vis = calculate_closest_points(p1_vis, p2_vis, person_positions_exp, epsilon)
 
-        # Compute obstacle features
-        diff_closest = closest_points_vis - person_positions_exp
-        diff_p1 = p1_vis - person_positions_exp
-        diff_p2 = p2_vis - person_positions_exp
+        def get_features(points: torch.Tensor, persons: torch.Tensor):
+            diff = points - persons
+            dist = torch.norm(diff, dim=-1, keepdim=True)
+            direction = diff / (dist + epsilon)
+            return diff, dist, direction
 
-        dist_closest = torch.norm(diff_closest, dim=-1, keepdim=True)
-        dist_p1 = torch.norm(diff_p1, dim=-1, keepdim=True)
-        dist_p2 = torch.norm(diff_p2, dim=-1, keepdim=True)
-
-        dir_closest = diff_closest / (dist_closest + epsilon)
-        dir_p1 = diff_p1 / (dist_p1 + epsilon)
-        dir_p2 = diff_p2 / (dist_p2 + epsilon)
+        diff_closest, dist_closest, dir_closest = get_features(closest_points_vis, person_positions_exp)
+        diff_p1, dist_p1, dir_p1 = get_features(p1_vis, person_positions_exp)
+        diff_p2, dist_p2, dir_p2 = get_features(p2_vis, person_positions_exp)
 
         obstacle_features = torch.cat([
             dist_closest, dir_closest,
