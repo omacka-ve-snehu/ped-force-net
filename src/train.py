@@ -50,6 +50,7 @@ parser.add_argument("--agent_coll_threshold", required=False, type=float, defaul
 parser.add_argument("--obstacle_coll_threshold", required=False, type=float, default=0.07)
 parser.add_argument("--feature_dropout", required=False, type=float, default=0.0)
 parser.add_argument("--layer_norm", action="store_true")
+parser.add_argument("--logdir", required=False, type=str)
 
 def main(args: argparse.Namespace) -> None:
     if args.threads:
@@ -79,11 +80,12 @@ def main(args: argparse.Namespace) -> None:
         for k, v in sorted(log_args.items())
     ))
 
-    args.logdir = os.path.join("logs", "{}-{}-{}".format(
-        os.path.basename(globals().get("__file__", "notebook")),
-        datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S"),
-        args_str
-    ))
+    if not args.logdir:
+        args.logdir = os.path.join("logs", "{}-{}-{}".format(
+            os.path.basename(globals().get("__file__", "notebook")),
+            datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S"),
+            args_str
+        ))
     os.makedirs(args.logdir, exist_ok=True)
     if args.redirect_output:
         log_file_path = os.path.join(args.logdir, "training_info.txt")
