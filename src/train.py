@@ -152,4 +152,5 @@ if __name__ == "__main__":
     obs_group = parser.add_mutually_exclusive_group(required=False)
     obs_group.add_argument("--static_obs_fts", required=False, type=int, default=None, help="Vision cones representation of obstacles.")
     obs_group.add_argument("--dynamic_obs_fts", required=False, type=int, default=30, help="Visibility of obstacles is calculated through obstacle truncation.")
-    main(parser.parse_args([] if "__file__" not in globals() else None))
+
+    main(parser.parse_args())

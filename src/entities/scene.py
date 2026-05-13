@@ -7,6 +7,18 @@ from entities.frame import Frames, Frame, Trajectories
 
 @dataclass(frozen=True)
 class Scene:
+    """
+    Dataclass representing a complete scenario/experiment run. Contains the timeline (Frames) alongside metadata.
+
+    Attributes:
+        id: Unique string identifier for this scene.
+        frames: The sequential timeline (a Frames object).
+        bounding_box: A tuple of two Points (Bottom-Left, Top-Right).
+        fps: Frames per second of the timeline logic.
+        frame_step: Steps to skip between evaluated frames (e.g., 10 means calculating every 10th frame).
+        tag: Optional metadata list (e.g., condition identifiers).
+    """
+
     id: str
     frames: Frames
     bounding_box: tuple[Point2D, Point2D]
@@ -30,13 +42,15 @@ class Scene:
         return self.bounding_box[0].x, self.bounding_box[0].y, self.bounding_box[1].x, self.bounding_box[1].y
 
     def get_obstacles(self) -> list:
+        """Extracts the obstacles. Assumes obstacles are identical across all frames, grabbing from the first."""
         return next(iter(self.frames.values())).obstacles
 
     def normalized(
         self, 
         pos_scale: Callable[[Point2D], Point2D] = lambda x: x, 
         vel_scale: Callable[[Velocity], Velocity] = lambda v: v, 
-        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a) -> "Scene":
+        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a
+    ) -> "Scene":
         return Scene(
             id=self.id,
             frames=self.frames.normalized(pos_scale, vel_scale, acc_scale),
@@ -79,6 +93,18 @@ class Scene:
         goal_radius: float,
         prohibited_pids: Optional[list[int]] = None
     ) -> "Scene":
+        """
+        Runs a simulation loop for this scene, feeding predicted data back to the prediction function class.
+
+        Args:
+            predict_acc_func: The prediction function for generating predicted forces.
+            total_steps: Number of simulation steps to calculate.
+            goal_radius: Threshold distance for removing agents upon reaching the goal.
+            prohibited_pids: List of specific agents to exclude from the simulation entirely.
+
+        Returns:
+            New Scene instance with predicted frames.
+        """
         frame_numbers = list(self.frames.keys())
         first_f_num, first_frame = frame_numbers[0], self.frames[frame_numbers[0]]
         last_f_num = first_f_num + total_steps * self.frame_step
@@ -168,11 +194,14 @@ class Scene:
 
 
 class Scenes(dict[str, Scene]):
+    """A dictionary mapping Scene IDs to their Scene objects."""
+
     def normalized(
         self, 
         pos_scale: Callable[[Point2D], Point2D] = lambda x: x, 
         vel_scale: Callable[[Velocity], Velocity] = lambda v: v, 
-        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a) -> "Scenes":
+        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a
+    ) -> "Scenes":
         return {
             scene_id: scene.normalized(pos_scale, vel_scale, acc_scale)
             for scene_id, scene in self.items()

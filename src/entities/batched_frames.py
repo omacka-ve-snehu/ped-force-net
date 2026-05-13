@@ -97,10 +97,8 @@ class BatchedFrames:
     def compute_individual_features(
         person_positions: torch.Tensor,     # (batch_size, 2)
         person_velocities: torch.Tensor,    # (batch_size, 2)
-        person_goals: torch.Tensor,         # (batch_size, 2, 2)
-        return_positions: bool = False
+        person_goals: torch.Tensor         # (batch_size, 2, 2)
     ) -> torch.Tensor:
-        """Computes individual features, optionally returns the positions in the feature tensor."""
         p1, p2 = person_goals[:, 0], person_goals[:, 1]
         epsilon = BatchedFrames.eps
 
@@ -108,22 +106,7 @@ class BatchedFrames:
         _, directions = get_magnitude_and_direction(closest_points - person_positions, epsilon)
         vel_towards_goal = torch.sum(person_velocities * directions, dim=1, keepdim=True)
 
-        individual_features = [person_velocities, directions, vel_towards_goal] # Shape: (batch_size, 5)
-        if return_positions:
-            individual_features.append(person_positions) # Shape: (batch_size, 7)
-        return torch.cat(individual_features, dim=1)
-
-    @staticmethod
-    def get_individual_feature_mapping(return_positions: bool = False):
-        if return_positions:
-            feature_names = ['vel_x', 'vel_y', 'goal_dir_x', 'goal_dir_y', 'goal_vel', 'pos_x', 'pos_y']
-        else:
-            feature_names = ['vel_x', 'vel_y', 'goal_dir_x', 'goal_dir_y', 'goal_vel']
-        return {name: index for index, name in enumerate(feature_names)}
-
-    @staticmethod
-    def get_individual_feature_index(name: str, return_positions: bool = False):
-        return BatchedFrames.get_individual_feature_mapping(return_positions)[name]
+        return torch.cat([person_velocities, directions, vel_towards_goal], dim=1)  # Shape: (batch_size, 5)
 
     @staticmethod
     def compute_interaction_features(
@@ -168,14 +151,6 @@ class BatchedFrames:
             return (interaction_features, other_mask), interaction_features[:, :, 0]
         return (interaction_features, other_mask), None
 
-    @staticmethod
-    def get_interaction_feature_mapping():
-        feature_names = ['dist', 'dir_x', 'dir_y', 'rel_vel', 'alig']
-        return {name: index for index, name in enumerate(feature_names)}
-
-    @staticmethod
-    def get_interaction_feature_index(name: str):
-        return BatchedFrames.get_interaction_feature_mapping()[name]
 
     @staticmethod
     def compute_intersect_mask(
@@ -250,19 +225,6 @@ class BatchedFrames:
     ) -> tuple:
         """Abstract method implemented in children."""
         pass
-
-    @staticmethod
-    def get_obstacle_feature_mapping():
-        feature_names = [
-            'dist_closest', 'dir_closest_x', 'dir_closest_y',
-            'dist_p1', 'dir_p1_x', 'dir_p1_y',
-            'dist_p2', 'dir_p2_x', 'dir_p2_y'
-        ]
-        return {name: index for index, name in enumerate(feature_names)}
-
-    @staticmethod
-    def get_obstacle_feature_index(name: str):
-        return BatchedFrames.get_obstacle_feature_mapping()[name]
 
     def compute_all_features(
         self,

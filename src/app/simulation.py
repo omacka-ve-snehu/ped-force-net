@@ -45,11 +45,7 @@ class SimulationWorker(QThread):
         current_frame = scene.frames[first_f_num]
 
         finished_ids = set()
-        all_pids = set([
-            pid for frame in scene.frames.values()
-            for pid in frame.persons.keys()
-            if frame.persons[pid].velocity
-        ])
+        all_pids = self.initial_scene.get_all_person_ids()
         i = 0
 
         while self._is_running and finished_ids != all_pids and not (self.steps and i >= self.steps):

@@ -36,7 +36,8 @@ class Person:
         self, 
         pos_scale: Callable[[Point2D], Point2D] = lambda p: p,
         vel_scale: Callable[[Velocity], Velocity] = lambda v: v, 
-        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a) -> "Person":
+        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a
+    ) -> "Person":
         return Person(
             id=self.id,
             position=pos_scale(self.position),
@@ -79,7 +80,7 @@ class Person:
             "goal": self.goal.save(),
             "velocity": self.velocity.save() if self.velocity else None,
             "acceleration": self.acceleration.save() if self.acceleration else None,
-            "forces": self.forces.save() if self.forces else None,  # 🆕
+            "forces": self.forces.save() if self.forces else None,
         }
 
     @staticmethod
@@ -90,5 +91,5 @@ class Person:
             goal=Line2D.load(data["goal"]),
             velocity=Velocity.load(data["velocity"]) if data["velocity"] else None,
             acceleration=Acceleration.load(data["acceleration"]) if data["acceleration"] else None,
-            forces=ForceDecomposition.load(data.get("forces")) if data.get("forces") else None,  # 🆕
+            forces=ForceDecomposition.load(data.get("forces")) if data.get("forces") else None,
         )

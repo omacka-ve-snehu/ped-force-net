@@ -33,15 +33,8 @@ class SceneDataset:
         self, 
         pos_scale: Callable[[Point2D], Point2D] = lambda x: x, 
         vel_scale: Callable[[Velocity], Velocity] = lambda v: v, 
-        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a) -> "SceneDataset":
+        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a
+    ) -> "SceneDataset":
         return SceneDataset(
             self.scenes.normalized(pos_scale, vel_scale, acc_scale)
         )
-
-    def split(self, val_ids: list[str]) -> tuple["SceneDataset", "SceneDataset"]:
-        train_ids = set(self.scenes.keys()) - set(val_ids)
-        train_scenes = Scenes({scene_id: self.scenes[scene_id] for scene_id in train_ids if scene_id in self.scenes})
-        val_scenes = Scenes({scene_id: self.scenes[scene_id] for scene_id in val_ids if scene_id in self.scenes})
-        train_dataset = SceneDataset(train_scenes)
-        val_dataset = SceneDataset(val_scenes)
-        return train_dataset, val_dataset

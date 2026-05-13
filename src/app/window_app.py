@@ -264,7 +264,6 @@ class WindowApp(QMainWindow):
 
         out_dir_path = str(out_dir / target_sim.gt_scene.id)
 
-        # Indicate work in background
         self.sim_control_panel.btn_save.setText("Exporting MP4...")
         self.sim_control_panel.btn_save.setEnabled(False)
 

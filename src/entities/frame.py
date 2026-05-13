@@ -10,6 +10,14 @@ from tqdm import tqdm
 
 @dataclass(frozen=True)
 class Frame:
+    """
+    Dataclass representing a single temporal snapshot (time step) of the simulation or dataset.
+
+    Attributes:
+        number: The integer index of this frame in the sequence.
+        persons: A dictionary mapping pedestrian IDs to their Person state objects in this frame.
+        obstacles: A list of static LineObstacles present in the environment.
+    """
     number: int 
     persons: dict[int, Person]
     obstacles: list[LineObstacle]
@@ -18,7 +26,9 @@ class Frame:
         self, 
         pos_scale: Callable[[Point2D], Point2D] = lambda f: f, 
         vel_scale: Callable[[Velocity], Velocity] = lambda v: v, 
-        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a) -> "Frame":
+        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a
+    ) -> "Frame":
+        """Returns a new Frame where elements have been scaled."""
         return Frame(
             number=self.number,
             persons={
@@ -85,59 +95,6 @@ class Frame:
             obstacles=self.obstacles
         )
 
-    def get_all_features(
-        self, 
-        person_id: int
-    ) -> tuple[list[float], list[list[float]], list[list[float]]]:
-        person = self.persons[person_id]
-        individual_features = person.get_individual_features()
-        interaction_features = self.get_interaction_features(person)
-        obstacle_features = self.get_obstacle_features(person)
-        return individual_features, interaction_features, obstacle_features
-
-    def get_interaction_features(self, person: Person) -> list[list[float]]:
-        interaction_features = []
-        for other_person_id, other_person in self.persons.items():
-            if person.id == other_person_id or other_person.velocity is None:
-                continue
-            
-            distance = (person.position - other_person.position).magnitude()
-            direction_vector = person.position.direction_to(other_person.position)
-            relative_velocity = (person.velocity - other_person.velocity).magnitude()
-            alignment = person.velocity.dot(direction_vector)
-            
-            interaction_features.append([
-                distance,
-                direction_vector.x,
-                direction_vector.y,
-                relative_velocity,
-                alignment,
-            ])
-        return interaction_features
-
-    def get_obstacle_features(self, person: Person) -> list[list[float]]:
-        obstacle_features = []
-        for line in self.obstacles:
-            closest_point = closest_point_on_line(person.position, line.p1, line.p2)
-
-            distances, directions = {}, {}
-            for name, point in [('closest', closest_point), ('start', line.p1), ('end', line.p2)]:
-                distances[name] = (person.position - point).magnitude()
-                directions[name] = person.position.direction_to(point)
-
-            obstacle_features.append([
-                distances['closest'],
-                directions['closest'].x,
-                directions['closest'].y,
-                distances['start'],
-                directions['start'].x,
-                directions['start'].y,
-                distances['end'],
-                directions['end'].x,
-                directions['end'].y
-            ])
-        return obstacle_features
-
     def to_dict(self) -> dict:
         return {
             "number": self.number,
@@ -154,11 +111,13 @@ class Frame:
         return Frame(number=int(data["number"]), persons=persons, obstacles=obstacles)
 
 class Frames(OrderedDict[int, Frame]):
+    """An ordered dictionary mapping integer frame numbers to Frame objects."""
     def normalized(
         self, 
         pos_scale: Callable[[Point2D], Point2D] = lambda f: f, 
         vel_scale: Callable[[Velocity], Velocity] = lambda v: v, 
-        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a) -> "Frames":
+        acc_scale: Callable[[Acceleration], Acceleration] = lambda a: a
+    ) -> "Frames":
         return Frames(OrderedDict({
             frame_number: frame.normalized(pos_scale, vel_scale, acc_scale)
             for frame_number, frame in self.items()
@@ -172,6 +131,9 @@ class Frames(OrderedDict[int, Frame]):
         fdm_method: str,  # "backward" or "central"
         print_progress: bool = True
     ) -> "Frames":
+        """
+        Uses Finite Difference Method (FDM) to calculate velocities from positions through the Trajectories class.
+        """
         return Frames.from_trajectories(
             Trajectories.from_frames(self).approximate_velocities(n_window_elements, frame_step, delta_time, fdm_method, print_progress),
             obstacles={frame_number: frame.obstacles for frame_number, frame in self.items()}
@@ -185,6 +147,9 @@ class Frames(OrderedDict[int, Frame]):
         fdm_method: str,  # "backward" or "central"
         print_progress: bool = True
     ) -> "Frames":
+        """
+        Uses Finite Difference Method (FDM) to calculate accelerations from velocities through the Trajectories class.
+        """
         return Frames.from_trajectories(
             Trajectories.from_frames(self).approximate_accelerations(n_window_elements, frame_step, delta_time, fdm_method, print_progress),
             obstacles={frame_number: frame.obstacles for frame_number, frame in self.items()}
@@ -238,6 +203,13 @@ class Frames(OrderedDict[int, Frame]):
 
 @dataclass(frozen=True)
 class Trajectory:
+    """
+    Dataclass representing the complete recorded path of a single pedestrian over time.
+
+    Attributes:
+        person_id: The unique ID of the pedestrian.
+        records: An ordered mapping of frame numbers to the pedestrian's state (Person object) at that time.
+    """
     person_id: int 
     records: OrderedDict[int, Person]
 
@@ -293,6 +265,13 @@ class Trajectory:
         valid_func: Callable[[Person], bool],
         process_func: Callable[[list[Person]], Any] = lambda _: True
     ) -> dict[int, Any]:
+        """
+        Sliding window processor for computing FDM (velocities and accelerations).
+
+        Supports two modes:
+            "backward": Causal logic, using previous frames to compute the current state.
+            "central": Non-causal smoothed logic, looking forward and backward equally.
+        """
         if window_start == "backward":
             n_window_elements_from_start = n_window_elements - 1  # -1 for the current (middle) element
             n_window_elements_from_end = 1
@@ -320,6 +299,7 @@ class Trajectory:
 
             window_records = records_list[start_idx:end_idx:frame_step]
 
+            # Apply the mapping function if all records in the window satisfy the conditions
             if all(valid_func(p) for p in window_records):
                 results[frame_numbers[i]] = process_func(window_records)
 
@@ -327,8 +307,8 @@ class Trajectory:
 
     def get_frames_with_valid_predecessors(self, steps: int, frame_step: int) -> list[int]:
         """
-        Returns valid frame numbers that are preceded by a number of valid frames 
-        (frames with filled velocity and goal) equal to 'steps'.
+        Returns valid frame numbers that are preceded by a number of valid frames (frames with filled velocity and goal)
+        equal to 'steps'.
         """
         return list(self._process_frame_windows(
             steps, 
@@ -338,6 +318,7 @@ class Trajectory:
         ).keys())
 
 class Trajectories(dict[int, Trajectory]):
+    """A dictionary mapping Pedestrian IDs to their Trajectory objects."""
     @classmethod
     def from_dict(cls, data_dict):
         obj = cls()
