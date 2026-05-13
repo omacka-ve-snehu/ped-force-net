@@ -347,7 +347,7 @@ class SimulationCanvas(QWidget):
             facing_dir = closest_point_on_line(person.position, person.goal.p1, person.goal.p2) - person.position
         facing_angle = math.atan2(facing_dir.y, facing_dir.x)
         back_facing_angle = facing_angle + math.pi
-        points = self.reconstruct_points(person.position, person.ray_points, -back_facing_angle)
+        points = self.reconstruct_points(person.position, person.ray_points, facing_angle)
 
         # draw separator lines
         separator_pen = QPen(QColor(0, 0, 255, 40), 1)

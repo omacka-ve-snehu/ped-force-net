@@ -86,11 +86,11 @@ class BatchedFrames:
         return self
 
     def update(self, new_person_positions: torch.Tensor, new_person_velocities: torch.Tensor) -> None:
-        self.person_positions = new_person_positions
-        self.person_velocities = new_person_velocities
+        self.person_positions = new_person_positions.float()
+        self.person_velocities = new_person_velocities.float()
         self.step = self.step + 1
 
-        if self.step >= self.steps_count:
+        if self.step > self.steps_count:
             raise ValueError("No more steps to update.")
 
     @staticmethod
@@ -358,7 +358,7 @@ class BatchedFramesCones(BatchedFrames):
 
         _, dir_goals = get_magnitude_and_direction(closest_points - person_positions, epsilon)
         norm, dir_vels = get_magnitude_and_direction(person_velocities, epsilon)
-        directions = torch.where(norm > 0, dir_goals, dir_vels)
+        directions = torch.where(norm > 0, dir_vels, dir_goals)
         return directions
 
     @staticmethod
