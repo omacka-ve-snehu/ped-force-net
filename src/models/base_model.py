@@ -135,7 +135,17 @@ class BaseModel(TrainableModule, ABC):
         )
         return next_pos_predicted, next_vel_predicted
 
-    def predict_step(self, xs, as_numpy=True):
+    def predict_step(self, xs, as_numpy=True, return_sim_info=False):
+        """Forward pass through the model intended for simulation.
+
+        Args:
+            xs: BatchedFrames object.
+            as_numpy: Whether to convert tensors to numpy arrays.
+            return_sim_info: Whether to return simulation info along the predictions (interaction mask and ray points).
+        Returns:
+            A dictionary keyed by person ids of predicted accelerations, their decompositions, and optionally, the
+            simulation info.
+        """
         with torch.no_grad():
             batched_frames = self.batched_frames_cls(*xs).to(device=self.device)
             feats = batched_frames.compute_all_features(n_points=self.obs_resolution)
@@ -143,22 +153,28 @@ class BaseModel(TrainableModule, ABC):
             out = self.forward_single(*feats)
             total, comps = (out if isinstance(out, tuple) else (out, None))
 
-            if isinstance(total, list): total = torch.stack(total)
-            if as_numpy:
-                total = total.numpy(force=True)
-                if comps is not None: comps = tuple(c.numpy(force=True) for c in comps)
-                feats = tuple(f.numpy(force=True) if isinstance(f, torch.Tensor)
-                              else tuple(inner.numpy(force=True) for inner in f) for f in feats)
-                visible_obstacles = visible_obstacles.numpy(force=True)
-
-            zipped_feats = zip(feats[0], zip(*feats[1]), zip(*feats[2]))
-            return {
-                pid: {'total': total, 'desired': desired, 'repulsive_agents': interaction, 'repulsive_obs': obstacle,
-                      'individual_features': ind_feat, 'interaction_features': int_feat, 'interaction_mask': int_mask,
-                      'obstacle_features': obs_feat, 'obstacle_mask': obs_mask, 'visible_obstacles': visible_obs}
-                for pid, total, desired, interaction, obstacle, (ind_feat, (int_feat, int_mask), (obs_feat, obs_mask)), visible_obs
-                in zip(xs.person_ids, total, *(comps or ([None] * len(xs.person_ids),) * 3), zipped_feats, visible_obstacles)
+            preds = {
+                "pids": batched_frames.person_ids,
+                "total": total,
+                "comps": comps,
             }
+            if return_sim_info:
+                preds.update({
+                    "interaction_mask": feats[1][1],
+                    "obs_feats": feats[2]
+                })
+
+            if as_numpy:
+                preds_numpy = {}
+                for k, v in preds.items():
+                    if isinstance(v, torch.Tensor):
+                        v = v.numpy(force=True)
+                    elif isinstance(v, tuple):
+                        v = tuple(inner.numpy(force=True) if isinstance(inner, torch.Tensor) else inner for inner in v)
+                    preds_numpy[k] = v
+                return preds_numpy
+
+            return preds
 
     def predict(self, dataloader, as_numpy=True, device = None):
         """Compute predictions for the given dataset. An overriden method."""

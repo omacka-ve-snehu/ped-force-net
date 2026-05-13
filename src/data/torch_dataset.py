@@ -269,42 +269,48 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         return batched_data, gt_next_positions
 
     @staticmethod
-    def prepare_prediction_batch(frame) -> Optional[BatchedFrames]:
-        persons = {pid: person for pid, person in frame.persons.items() if person.velocity}
-        if not persons:
+    def prepare_prediction_batch(frame) -> Optional[tuple]:
+        """Given a single frame, prepares data for a BatchedFrames instance for prediction."""
+        n_persons = len(frame.persons)
+
+        person_ids = np.zeros((n_persons,), dtype=np.int16)
+        focus_positions = np.zeros((n_persons, 2), dtype=np.float32)
+        focus_velocities = np.zeros((n_persons, 2), dtype=np.float32)
+        focus_goals = np.zeros((n_persons, 2, 2), dtype=np.float32)
+
+        valid_count = 0 # persons with velocity
+        for pid, person in frame.persons.items():
+            if person.velocity:
+                person_ids[valid_count] = pid
+                focus_positions[valid_count] = person.position.np_array
+                focus_velocities[valid_count] = person.velocity.np_array
+                focus_goals[valid_count][0] = person.goal.p1.np_array
+                focus_goals[valid_count][1] = person.goal.p2.np_array
+                valid_count += 1
+
+        if valid_count == 0:
             return None
 
-        person_ids = np.array(list(persons.keys()))
-        n_persons = len(persons)
+        person_ids = person_ids[:valid_count]
+        focus_positions = torch.from_numpy(focus_positions[:valid_count])
+        focus_velocities = torch.from_numpy(focus_velocities[:valid_count])
+        focus_goals = torch.from_numpy(focus_goals[:valid_count])
 
-        focus_positions = torch.zeros((n_persons, 2), dtype=torch.float32)
-        focus_velocities = torch.zeros((n_persons, 2), dtype=torch.float32)
-        focus_goals = torch.zeros((n_persons, 2, 2), dtype=torch.float32)
-
-        for i, person in enumerate(persons.values()):
-            focus_positions[i] = torch.from_numpy(person.position.np_array)
-            focus_velocities[i] = torch.from_numpy(person.velocity.np_array)
-            focus_goals[i] = torch.stack((
-                torch.from_numpy(person.goal.p1.np_array),
-                torch.from_numpy(person.goal.p2.np_array)
-            ))
-
-        batched_positions = focus_positions.unsqueeze(0).unsqueeze(0).expand(n_persons, 1, n_persons, 2)
-        batched_velocities = focus_velocities.unsqueeze(0).unsqueeze(0).expand(n_persons, 1, n_persons, 2)
-        batched_persons_mask = 1.0 - torch.eye(n_persons, dtype=torch.float32).unsqueeze(1)
+        batched_positions = focus_positions.unsqueeze(0).unsqueeze(0).expand(valid_count, 1, valid_count, 2)
+        batched_velocities = focus_velocities.unsqueeze(0).unsqueeze(0).expand(valid_count, 1, valid_count, 2)
+        batched_persons_mask = ~torch.eye(valid_count, dtype=torch.bool).unsqueeze(1) # mask out target person
 
         n_obstacles = len(frame.obstacles)
-        batched_obstacles = torch.zeros((n_persons, n_obstacles, 2, 2), dtype=torch.float32)
-        batched_obstacles_mask = torch.ones((n_persons, n_obstacles), dtype=torch.bool)
+        batched_obstacles = np.zeros((n_obstacles, 2, 2), dtype=np.float32)
+        batched_obstacles_mask = torch.ones((valid_count, n_obstacles), dtype=torch.bool)
 
-        indices = torch.arange(n_persons)
         for i, obstacle in enumerate(frame.obstacles):
-            batched_obstacles[indices, i] = torch.stack((
-                torch.from_numpy(obstacle.p1.np_array),
-                torch.from_numpy(obstacle.p2.np_array)
-            ))
+            batched_obstacles[i, 0] = obstacle.p1.np_array
+            batched_obstacles[i, 1] = obstacle.p2.np_array
+        batched_obstacles = torch.from_numpy(batched_obstacles)
+        batched_obstacles = batched_obstacles.unsqueeze(0).expand(valid_count, n_obstacles, 2, 2)
 
-        return BatchedFrames(
+        data = (
             person_ids,
             0.0,
             1,
@@ -312,10 +318,11 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             (batched_positions, batched_velocities, batched_persons_mask),
             (batched_obstacles, batched_obstacles_mask)
         )
+        return data
 
 class SceneBatchSampler(torch.utils.data.Sampler):
     """
-    Batch sampler for TorchSceneDataset. Yields batches of indices corresponding to samples all with the same frame rate.
+    Custom batch sampler for TorchSceneDataset. Yields batches of indices of samples, that all share the same frame rate.
     """
     def __init__(
         self,
@@ -332,9 +339,7 @@ class SceneBatchSampler(torch.utils.data.Sampler):
         self.data, self.len = self._compute_indices(data_source)
 
     def _compute_indices(self, data_source: 'TorchSceneDataset'):
-        """
-        Divides sample indices into buckets based on scene frame rate.
-        """
+        """Divides sample indices into buckets based on scene frame rate."""
         scene_info = data_source.scene_info
         samples = data_source.samples
         data = {}
@@ -360,9 +365,7 @@ class SceneBatchSampler(torch.utils.data.Sampler):
         return self.len
 
     def __iter__(self):
-        """
-        Returns generator.
-        """
+        """Returns generator yielding the batches of indices."""
         if self.generator is None:
             seed = int(torch.empty((), dtype=torch.int32).random_().item())
             generator = torch.Generator()

@@ -24,7 +24,7 @@ class Predictor:
         self.model.eval()
         self.batch_size = batch_size
         self.logdir_path = logdir_path
-        self.device = device
+        self.device = torch.device(device) if isinstance(device, str) else device
         self.dtype = dtype
 
     def train(
@@ -106,31 +106,38 @@ class Predictor:
 
         return logs
 
-    def predict(
-        self, frame: Frame, return_decomposition: bool = False, return_visibility_masks: bool = False
-    ) -> dict[int, dict]:
-        batch = TorchSceneDataset.prepare_prediction_batch(frame)
-        if batch is None:
+    def predict( self, frame: Frame, return_decomposition: bool = False, return_sim_info: bool = False) -> dict[int, dict]:
+        data = TorchSceneDataset.prepare_prediction_batch(frame)
+        if data is None:
             return {}
 
-        batch.to(device=self.device)
-        preds = self.model.predict_step(batch, as_numpy=True)
+        # Tensors in preds are stacked by batch_size, i.e. number of persons, to access person's acceleration tensors,
+        # feature tensors, etc., each tensor in preds has to be indexed.
+        preds = self.model.predict_step(data, as_numpy=True, return_sim_info=return_sim_info)
 
         predictions = {}
-        for pid, pred in preds.items():
+        for idx, pid in enumerate(preds["pids"]):
             prediction = dict()
-            prediction["acceleration"] = Acceleration(float(pred["total"][0]), float(pred["total"][1]))
+            prediction["acceleration"] = Acceleration(float(preds["total"][idx][0]), float(preds["total"][idx][1]))
 
-            if return_decomposition and all(pred[x] is not None for x in ["desired", "repulsive_agents", "repulsive_obs"]):
+            if return_decomposition and all(preds["comps"][i][idx] is not None for i in range(3)):
                 prediction["forces"] = ForceDecomposition(
-                    desired=Acceleration(*map(float, pred["desired"])),
-                    repulsive_agents=Acceleration(*map(float, pred["repulsive_agents"])),
-                    repulsive_obs=Acceleration(*map(float, pred["repulsive_obs"]))
+                    desired=Acceleration(*map(float, preds["comps"][0][idx])),
+                    repulsive_agents=Acceleration(*map(float, preds["comps"][1][idx])),
+                    repulsive_obs=Acceleration(*map(float, preds["comps"][2][idx]))
                 )
 
-            if return_visibility_masks:
-                prediction["obstacle_mask"] = pred["obstacle_mask"]
-                prediction["visible_obstacles"] = [LineObstacle(Point2D(l[0]), Point2D(l[1])) for l in pred["visible_obstacles"]]
+            if return_sim_info:
+                prediction["interaction_mask"] = {
+                    other_pid: bool(mask_val)
+                    for other_pid, mask_val in zip(preds["pids"], preds["interaction_mask"][idx])
+                }
+                if not self.model.static_obs_fts:
+                    obs_mask = preds["obs_feats"][1][idx]
+                    obs_feats = preds["obs_feats"][0][idx][obs_mask]
+                    prediction["ray_points"] = obs_feats[:, 3:].flatten()
+                else:
+                    prediction["ray_points"] = preds["obs_feats"][idx]
 
             predictions[pid] = prediction
 

@@ -11,8 +11,8 @@ class Person:
     velocity: Optional[Velocity] = None
     acceleration: Optional[Acceleration] = None
     forces: Optional[ForceDecomposition] = None
-    obstacle_mask: Optional[list] = None
-    visible_obstacles: Optional[list] = None
+    interaction_mask: Optional[dict] = None
+    ray_points: Optional[list] = None
 
     def replace(self, **kwargs) -> "Person":
         """Return a copy of this Person with specified fields replaced."""
