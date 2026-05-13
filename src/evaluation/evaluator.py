@@ -46,14 +46,7 @@ class Evaluator:
             return self.max_error
 
     def __init__(self):
-        self.frame_evaluator = FrameEvaluator() 
-
-    def evaluate_scene(self, scene: Scene, agent_coll_thr: float = 0.2, obstacle_coll_thr: float = 0.07) -> dict[str, float]:
-        return self.frame_evaluator.evaluate_frames(
-            scene.frames, 
-            agent_coll_thr=agent_coll_thr,
-            obstacle_coll_thr=obstacle_coll_thr,
-        )
+        self.frame_evaluator = FrameEvaluator()
 
     def evaluate_force_magnitudes(self, scene: Scene) -> dict[str, float]:
         magnitudes = [
@@ -87,7 +80,7 @@ class Evaluator:
             "force_cosine": float(np.mean(coss)) if coss else 0.0,
         }
 
-    def evaluate_individual_ADE_FDE(self, scene_gt: Scene, scene_pred: Scene) -> dict[str, float]:
+    def evaluate_ADE_FDE(self, scene_gt: Scene, scene_pred: Scene) -> dict[str, float]:
         ped_errors = []
         for pid in scene_gt.get_all_person_ids():
             gt_traj = {
@@ -137,79 +130,6 @@ class Evaluator:
             "min_dist_mean": float(np.mean(min_dists)) if min_dists else 0.0,
             "min_dist_std": float(np.std(min_dists)) if min_dists else 0.0,
             "min_dist_min": float(np.min(min_dists)) if min_dists else 0.0,
-        }
-
-    def evaluate_flow_curve(self, scene: Scene, flow_rect: tuple[float], flow_axis: tuple[float]) -> dict[str, float]:
-        flow_eval = FlowCurveEvaluator(
-            rect=flow_rect,
-            axis=flow_axis
-        )
-        return flow_eval.evaluate_flow_curve(scene)
-
-    def compute_predicted_forces(
-        self,
-        scene: Scene,
-        predictor: Predictor,
-    ) -> Scene:
-        """Compute and attach predicted accelerations (forces) and decompositions."""
-        from entities.frame import Frames
-        new_frames = {}
-
-        for t, frame in scene.frames.items():
-            if not frame.persons:
-                new_frames[t] = frame
-                continue
-
-            preds = predictor.predict(frame, return_decomposition=True)
-
-            persons_with_forces = {
-                pid: person.replace(**preds)
-                for pid, person in frame.persons.items()
-                for pred in [preds.get(pid, dict())]
-                if "acceleration" in pred
-            }
-
-            new_frames[t] = frame.__class__(
-                number=frame.number,
-                persons=persons_with_forces,
-                obstacles=frame.obstacles,
-            )
-
-        return Scene(
-            id=f"{scene.id}_pred_forces",
-            frames=Frames(new_frames),
-            bounding_box=scene.bounding_box,
-            fps=scene.fps,
-            frame_step=scene.frame_step,
-            tag=scene.tag,
-        )
-
-    def evaluate_collision_vs_threshold(
-        self,
-        scene: Scene,
-        thresholds: list[float] | np.ndarray,
-    ) -> dict[str, np.ndarray]:
-        """
-        Compute how agent and obstacle collision counts vary with threshold.
-
-        Returns:
-            dict with keys:
-              'thresholds', 'agent_collisions', 'obstacle_collisions'
-        """
-        agent_counts, obstacle_counts = [], []
-        for thr in thresholds:
-            metrics = self.frame_evaluator.evaluate_frames(
-                scene.frames,
-                agent_coll_thr=thr,
-                obstacle_coll_thr=thr,
-            )
-            agent_counts.append(metrics["agent_collisions"])
-            obstacle_counts.append(metrics["obstacle_collisions"])
-
-        return {
-            "thresholds": np.asarray(thresholds, dtype=float),
-            "agent_collisions": np.asarray(agent_counts, dtype=float),
-            "obstacle_collisions": np.asarray(obstacle_counts, dtype=float),
         }
 
     def evaluate_measurement_area(
