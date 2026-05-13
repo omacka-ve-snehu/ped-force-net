@@ -51,8 +51,6 @@ class Predictor:
         train_dataset = TorchSceneDataset(
             train_data,
             pred_horizon,
-            variable_horizon=variable_horizon,
-            min_pred_horizon=min_pred_horizon,
             augmentation=augmentation,
             print_progress=print_progress
         )

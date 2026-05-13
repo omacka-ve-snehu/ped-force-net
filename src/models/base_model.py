@@ -6,8 +6,9 @@ from models.trainable_module import TrainableModule
 from abc import ABC, abstractmethod
 
 class BaseModel(TrainableModule, ABC):
-    """Base class for DirectForceNet and FusionForceNet. Implements shared functionalities, such as the unrolling step
-    during training, saving and loading, etc. It is a child class of TrainableModule.
+    """
+    Base class for DirectForceNet and FusionForceNet. Implements shared functionalities, such as the unrolling step
+    during training, saving and loading, etc.
 
     Attributes:
          individual_fts_dim: Number of features in the individual feature vector.
@@ -26,9 +27,6 @@ class BaseModel(TrainableModule, ABC):
         obstacle_fts_dim: int,
         hidden_dims: tuple[list[int], list[int]],
         dropout: float,
-        batch_norm: bool,
-        feature_dropout: float,
-        layer_norm: bool,
         static_obs_fts: bool,
         obs_resolution: int
     ):
@@ -40,18 +38,13 @@ class BaseModel(TrainableModule, ABC):
         self.hidden_dims = hidden_dims
         self.output_dim = 2
         self.dropout = dropout
-        self.batch_norm = batch_norm
-        self.feature_dropout = feature_dropout
-        self.layer_norm = layer_norm
         self.static_obs_fts = static_obs_fts
         self.obs_resolution = obs_resolution
 
         self._fcs_interaction = self._build_mlp(
             input_dim=interaction_fts_dim,
             hidden_dims=hidden_dims[0][:-1],
-            output_dim=hidden_dims[0][-1],
-            dropout=feature_dropout,
-            layer_norm=layer_norm
+            output_dim=hidden_dims[0][-1]
         )
         self._process_interaction = lambda x: self._process_feature(x[0], self._fcs_interaction, x[1])
 
@@ -59,18 +52,13 @@ class BaseModel(TrainableModule, ABC):
             self._fcs_obstacle = self._build_mlp(
                 input_dim=obstacle_fts_dim,
                 hidden_dims=hidden_dims[0][:-1],
-                output_dim=hidden_dims[0][-1],
-                dropout=feature_dropout,
-                layer_norm=layer_norm
+                output_dim=hidden_dims[0][-1]
             )
             self._process_obstacle = lambda x: self._process_feature(x[0], self._fcs_obstacle, x[1])
+            self.batched_frames_cls = BatchedFramesRays
         else:
             self._process_obstacle = lambda x: x
-
-        if self.static_obs_fts:
             self.batched_frames_cls = BatchedFramesCones
-        else:
-            self.batched_frames_cls = BatchedFramesRays
 
     @abstractmethod
     def forward_single(
@@ -82,7 +70,8 @@ class BaseModel(TrainableModule, ABC):
         pass
 
     def forward(self, batched_frames: BatchedFrames) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Forward pass through the model. Mainly intended for training purposes
+        """
+        Forward pass through the model. Mainly intended for training purposes
 
         Args:
             batched_frames: BatchedFrames object
@@ -204,17 +193,11 @@ class BaseModel(TrainableModule, ABC):
         input_dim: int,
         hidden_dims: list[int],
         output_dim: int,
-        dropout: float,
-        batch_norm: bool = False,
-        layer_norm: bool = False
+        dropout: float
     ) -> nn.Sequential:
         layers = []
         for i, hidden_dim in enumerate(hidden_dims):
             layers.append(nn.Linear(input_dim if i == 0 else hidden_dims[i - 1], hidden_dim))
-            if batch_norm:
-                layers.append(nn.BatchNorm1d(hidden_dim))
-            elif layer_norm:
-                layers.append(nn.LayerNorm(hidden_dim))
             layers.append(nn.ReLU())
             if dropout != 0.0:
                 layers.append(nn.Dropout(dropout))
@@ -226,7 +209,8 @@ class BaseModel(TrainableModule, ABC):
 
     @classmethod
     def from_weight_file(cls, path: str, device: str | torch.device = "cpu") -> "BaseModel":
-        """Shared loading method, loads from checkpoint and constructs the child class, that is inferred.
+        """
+        Shared loading method, loads from checkpoint and constructs the inferred child class.
 
         Args:
             path: Path to checkpoint file.
@@ -252,9 +236,6 @@ class BaseModel(TrainableModule, ABC):
             obstacle_fts_dim = checkpoint['obstacle_fts_dim'],
             hidden_dims = checkpoint['hidden_dims'],
             dropout = checkpoint['dropout'],
-            batch_norm = checkpoint.get('batch_norm', False),
-            feature_dropout = checkpoint.get('feature_dropout', 0.0),
-            layer_norm = checkpoint.get('layer_norm', False),
             static_obs_fts = checkpoint.get('static_obs_fts', False),
             obs_resolution = checkpoint.get('obs_resolution', 30),
         )
@@ -285,9 +266,6 @@ class BaseModel(TrainableModule, ABC):
             'obstacle_fts_dim': self.obstacle_fts_dim,
             'hidden_dims': self.hidden_dims,
             'dropout': self.dropout,
-            'batch_norm': self.batch_norm,
-            'feature_dropout': self.feature_dropout,
-            'layer_norm': self.layer_norm,
             'static_obs_fts': self.static_obs_fts,
-            'obs_resolution': self.obs_resolution,
+            'obs_resolution': self.obs_resolution
         }, path + '.pth')

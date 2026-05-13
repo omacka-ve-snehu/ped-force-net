@@ -10,22 +10,19 @@ class FusionNet(BaseModel):
             input_dim=self.individual_fts_dim,
             hidden_dims=self.hidden_dims[1],
             output_dim=self.output_dim,
-            dropout=self.dropout,
-            batch_norm=self.batch_norm
+            dropout=self.dropout
         )
         self.fcs_interaction = self._build_mlp(
             input_dim=self.hidden_dims[0][-1],
             hidden_dims=self.hidden_dims[1],
             output_dim=self.output_dim,
-            dropout=self.dropout,
-            batch_norm=self.batch_norm
+            dropout=self.dropout
         )
         self.fcs_obstacle = self._build_mlp(
             input_dim=self.obstacle_fts_dim if self.static_obs_fts else self.hidden_dims[0][-1],
             hidden_dims=self.hidden_dims[1],
             output_dim=self.output_dim,
-            dropout=self.dropout,
-            batch_norm=self.batch_norm
+            dropout=self.dropout
         )
 
         if config.TORCH_COMPILE:
@@ -41,7 +38,6 @@ class FusionNet(BaseModel):
         # x_individual.shape: [batch_size, individual_fts_dim] 
         # x_interaction.shape: [batch_size, l, interaction_fts_dim]
         # x_obstacle.shape: [batch_size, k, obstacle_fts_dim]
-
         x_interaction = self._process_interaction(interaction_features)
         x_obstacle = self._process_obstacle(obstacle_features)
 

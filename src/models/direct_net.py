@@ -7,14 +7,12 @@ class DirectNet(BaseModel):
         super(DirectNet, self).__init__(**kwargs)
 
         # make for hidden_dims of fcs
-        combined_input_dim = (self.individual_fts_dim + self.hidden_dims[0][-1]
-                              + (self.obstacle_fts_dim if self.static_obs_fts else self.hidden_dims[0][-1]))
+        combined_input_dim = (self.individual_fts_dim + self.hidden_dims[0][-1] + (self.obstacle_fts_dim if self.static_obs_fts else self.hidden_dims[0][-1]))
         self.fcs_combined = self._build_mlp(
             input_dim=combined_input_dim,
             hidden_dims=self.hidden_dims[1],
             output_dim=self.output_dim,
-            dropout=self.dropout,
-            batch_norm=self.batch_norm
+            dropout=self.dropout
         )
 
         if config.TORCH_COMPILE:
