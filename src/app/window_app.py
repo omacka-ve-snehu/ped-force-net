@@ -32,7 +32,7 @@ class WindowApp(QMainWindow):
         self.sim_b = Simulation()
 
         self.scene_dir = Path("./data/datasets")
-        self.model_dir = Path("./logs")
+        self.model_dir = Path("./data/weights")
         self.cached_scene_path = ""
 
         self.build_ui()
