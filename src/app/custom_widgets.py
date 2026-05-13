@@ -849,7 +849,7 @@ class Timeline(QWidget):
 
 class SaveSimulationDialog(QDialog):
     """Pop-up dialog allowing the user to select which simulation model to save and in what format."""
-    def __init__(self, disabled_buttons: list[Mode], parent = None):
+    def __init__(self, disabled_buttons: list, parent = None):
         super().__init__(parent)
         self.setWindowTitle("Save Simulation")
 
@@ -857,16 +857,22 @@ class SaveSimulationDialog(QDialog):
         layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetFixedSize)
         layout.setContentsMargins(5, 5, 5, 5)
 
-        self.simulation_buttons = RadioButtonGroup("Save trajectories predicted by:", {
-            Mode.MODEL_A: Mode.MODEL_A.value, Mode.MODEL_B: Mode.MODEL_B.value
+        self.simulation_buttons = RadioButtonGroup("Save trajectories of:", {
+            Mode.GT: Mode.GT.value, Mode.MODEL_A: Mode.MODEL_A.value, Mode.MODEL_B: Mode.MODEL_B.value
         }, Mode.MODEL_A)
         self.simulation_buttons.set_enabled(disabled_buttons, False)
+        # select the first available option that isn't disabled
+        for mode in [Mode.GT, Mode.MODEL_A, Mode.MODEL_B]:
+            if mode not in disabled_buttons:
+                self.simulation_buttons.buttons[mode].setChecked(True)
+                break
         layout.addWidget(self.simulation_buttons)
         layout.addSpacing(10)
 
         self.format_buttons = RadioButtonGroup("Save as:", {
             "json": ".json (allows to load a scene with obstacles and predicted velocities, accelerations, etc.)",
-            "txt": ".txt (saves raw trajectories)"
+            "txt": ".txt (saves raw trajectories)",
+            "mp4": ".mp4 (exports video of the simulated trajectories)"
         }, "json")
         layout.addWidget(self.format_buttons)
 

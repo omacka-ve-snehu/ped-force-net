@@ -1,13 +1,21 @@
 from pathlib import Path
 from typing import Any
 
+from entities.frame import Frames
+
+from entities.scene import Scene
+
 from app.simulation import Simulation
+from app.video_maker import VideoMakerThread
 from app.custom_widgets import (SimulationCanvas, OverlayContainer,
                                 SceneSelectionList, ModelSelectionGroup,
                                 VizOptions, RadioButtonGroup, Timeline,
                                 SaveSimulationDialog, ModelLoadDialog, ConfigPanel, Mode, SimulationControlPanel)
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QMessageBox)
+
+from utils import config
+
 
 class WindowApp(QMainWindow):
     """
@@ -211,22 +219,69 @@ class WindowApp(QMainWindow):
 
     def save_simulation(self):
         if not self.cached_scene_path: return
+        has_gt = self.sim_a.gt_scene is not None
         sim_a_preds = self.sim_a.model and len(self.sim_a.pred_frames) > 0
         sim_b_preds = self.sim_b.model and len(self.sim_b.pred_frames) > 0
-        if not sim_a_preds and not sim_b_preds: return
+        if not has_gt and not sim_a_preds and not sim_b_preds: return
 
         # disable saving options for models that haven't generated predictions
         dialog = SaveSimulationDialog([Mode.MODEL_A if not sim_a_preds else None, Mode.MODEL_B if not sim_b_preds else None])
-        if dialog.exec():
-            model, file_format = dialog.get_values()
-        else:
+        if not dialog.exec():
             return
 
-        path = Path("./predictions")
-        if model == Mode.MODEL_A:
-            self.sim_a.save_predictions(path, file_format)
-        elif model == Mode.MODEL_B:
-            self.sim_b.save_predictions(path, file_format)
+        model, file_format = dialog.get_values()
+        target_sim = self.sim_a if model == Mode.MODEL_A else self.sim_b
+        out_dir = Path("./predictions")
+
+        if file_format == "mp4":
+            self.start_mp4_export(model, out_dir)
+        elif model != Mode.GT:
+            # Ground truth data doesn't need exporting into .txt or .json
+            target_sim.save_predictions(out_dir, file_format)
+
+    def start_mp4_export(self, model: Mode, out_dir: Path):
+        if model == Mode.GT:
+            target_sim = self.sim_a
+            frames_to_save = target_sim.gt_scene.frames
+            base_color = config.Constants.GT_COLOR
+        elif model == Mode.MODEL_A:
+            target_sim = self.sim_a
+            frames_to_save = target_sim.pred_frames
+            base_color = config.Constants.MODEL_A_COLOR
+        else:
+            target_sim = self.sim_b
+            frames_to_save = target_sim.pred_frames
+            base_color = config.Constants.MODEL_B_COLOR
+
+        predicted_scene = Scene(
+            id=target_sim.gt_scene.id,
+            frames=Frames(dict(frames_to_save)),
+            bounding_box=target_sim.gt_scene.bounding_box,
+            fps=target_sim.gt_scene.fps,
+            frame_step=target_sim.gt_scene.frame_step,
+            tag=target_sim.gt_scene.tag
+        )
+
+        out_dir_path = str(out_dir / target_sim.gt_scene.id)
+
+        # Indicate work in background
+        self.sim_control_panel.btn_save.setText("Exporting MP4...")
+        self.sim_control_panel.btn_save.setEnabled(False)
+
+        self.video_thread = VideoMakerThread(predicted_scene, out_dir_path, "prediction", base_color)
+        self.video_thread.finished_export.connect(self.on_mp4_export_finished)
+        self.video_thread.start()
+
+    def on_mp4_export_finished(self, success: bool, msg: str):
+        self.sim_control_panel.btn_save.setText("Save Simulation")
+        self.sim_control_panel.btn_save.setEnabled(True)
+
+        if success:
+            print("[INFO] Background video export completed successfully!")
+        else:
+            print(f"[ERROR] Background video export failed: {msg}")
+        self.video_thread = None
+
 
     def toggle_simulation(self):
         if self.sim_a.is_worker_running() or self.sim_b.is_worker_running():
