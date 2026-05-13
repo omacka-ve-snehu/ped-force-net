@@ -1,13 +1,76 @@
 import torch
 import torch.nn as nn
 from entities.vector2d import kinematic_equation
-from entities.batched_frames import BatchedFrames
+from entities.batched_frames import BatchedFrames, BatchedFramesRays, BatchedFramesCones
 from models.trainable_module import TrainableModule
 from abc import ABC, abstractmethod
 
 class BaseModel(TrainableModule, ABC):
-    return_positions_in_features: bool = False
-    collision_penalty: bool = False
+    """Base class for DirectForceNet and FusionForceNet. Implements shared functionalities, such as the unrolling step
+    during training, saving and loading, etc. It is a child class of TrainableModule.
+
+    Attributes:
+         individual_fts_dim: Number of features in the individual feature vector.
+         interaction_fts_dim: Number of features in the interaction feature vector.
+         obstacle_fts_dim: Number of features in the obstacle feature vector.
+         hidden_dims: A tuple of lists containing the hidden layer sizes of the feature MLP and the force MLP, respectively.
+         output_dim: Number of output dimensions.
+         dropout: Dropout probability.
+         static_obs_fts: If true, vision cones are used, otherwise obstacle truncation is used.
+         obs_resolution: Sampling size during obstacle feature calculation.
+    """
+    def __init__(
+        self,
+        individual_fts_dim: int,
+        interaction_fts_dim: int,
+        obstacle_fts_dim: int,
+        hidden_dims: tuple[list[int], list[int]],
+        dropout: float,
+        batch_norm: bool,
+        feature_dropout: float,
+        layer_norm: bool,
+        static_obs_fts: bool,
+        obs_resolution: int
+    ):
+        super(BaseModel, self).__init__()
+        self.individual_fts_dim = individual_fts_dim
+        self.interaction_fts_dim = interaction_fts_dim
+        self.obstacle_fts_dim = obstacle_fts_dim
+        hidden_dims = ([hidden_dims[0]], hidden_dims[1:]) if isinstance(hidden_dims, list) else hidden_dims
+        self.hidden_dims = hidden_dims
+        self.output_dim = 2
+        self.dropout = dropout
+        self.batch_norm = batch_norm
+        self.feature_dropout = feature_dropout
+        self.layer_norm = layer_norm
+        self.static_obs_fts = static_obs_fts
+        self.obs_resolution = obs_resolution
+
+        self._fcs_interaction = self._build_mlp(
+            input_dim=interaction_fts_dim,
+            hidden_dims=hidden_dims[0][:-1],
+            output_dim=hidden_dims[0][-1],
+            dropout=feature_dropout,
+            layer_norm=layer_norm
+        )
+        self._process_interaction = lambda x: self._process_feature(x[0], self._fcs_interaction, x[1])
+
+        if not self.static_obs_fts:
+            self._fcs_obstacle = self._build_mlp(
+                input_dim=obstacle_fts_dim,
+                hidden_dims=hidden_dims[0][:-1],
+                output_dim=hidden_dims[0][-1],
+                dropout=feature_dropout,
+                layer_norm=layer_norm
+            )
+            self._process_obstacle = lambda x: self._process_feature(x[0], self._fcs_obstacle, x[1])
+        else:
+            self._process_obstacle = lambda x: x
+
+        if self.static_obs_fts:
+            self.batched_frames_cls = BatchedFramesCones
+        else:
+            self.batched_frames_cls = BatchedFramesRays
 
     @abstractmethod
     def forward_single(
@@ -74,8 +137,9 @@ class BaseModel(TrainableModule, ABC):
 
     def predict_step(self, xs, as_numpy=True):
         with torch.no_grad():
-            feats, visible_obstacles = xs.compute_all_features(self.return_positions_in_features,
-                                                               return_visible_obstacles=True)
+            batched_frames = self.batched_frames_cls(*xs).to(device=self.device)
+            feats = batched_frames.compute_all_features(n_points=self.obs_resolution)
+
             out = self.forward_single(*feats)
             total, comps = (out if isinstance(out, tuple) else (out, None))
 
@@ -99,13 +163,13 @@ class BaseModel(TrainableModule, ABC):
     def predict(self, dataloader, as_numpy=True, device = None):
         """Compute predictions for the given dataset. An overriden method."""
         self.eval()
-        predictions = {}
+        predictions = []
         for batch in dataloader:
             xs_tuple = batch[0] if isinstance(batch, tuple) else batch
-            xs = BatchedFrames(*xs_tuple)
+            xs = self.batched_frames_cls(*xs_tuple)
             if device is not None:
                 xs = xs.to(device, non_blocking=True)
-            predictions.update(self.predict_step(xs, as_numpy=as_numpy))
+            predictions.extend(self.predict_step(xs, as_numpy=as_numpy))
         return predictions
 
     def _process_feature(self, x: torch.Tensor, mlp: nn.Sequential, mask: torch.Tensor) -> torch.Tensor:
@@ -142,11 +206,70 @@ class BaseModel(TrainableModule, ABC):
         setattr(mlp, 'out_features', output_dim)
         return mlp
 
-    @staticmethod
-    @abstractmethod
-    def from_weight_file(path: str, device: str | torch.device = "cpu") -> "BaseModel":
-        pass
+    @classmethod
+    def from_weight_file(cls, path: str, device: str | torch.device = "cpu") -> "BaseModel":
+        """Shared loading method, loads from checkpoint and constructs the child class, that is inferred.
 
-    @abstractmethod
+        Args:
+            path: Path to checkpoint file.
+            device: Device to use.
+        Returns:
+            Either DirectForceName or FusionForceNet instance with loaded weights.
+        """
+        checkpoint = torch.load(path, map_location=device, weights_only=True)
+
+        if cls.__name__ == 'BaseModel':
+            model_class_name = checkpoint.get('model_class_name')
+            if not model_class_name:
+                raise ValueError(f"Cannot infer model class from {path}, the file does not contain a model_class_name")
+
+            subclasses = {c.__name__: c for c in cls.__subclasses__()}
+            target_cls = subclasses[model_class_name]
+        else:
+            target_cls = cls
+
+        model = target_cls(
+            individual_fts_dim=checkpoint['individual_fts_dim'],
+            interaction_fts_dim = checkpoint['interaction_fts_dim'],
+            obstacle_fts_dim = checkpoint['obstacle_fts_dim'],
+            hidden_dims = checkpoint['hidden_dims'],
+            dropout = checkpoint['dropout'],
+            batch_norm = checkpoint.get('batch_norm', False),
+            feature_dropout = checkpoint.get('feature_dropout', 0.0),
+            layer_norm = checkpoint.get('layer_norm', False),
+            static_obs_fts = checkpoint.get('static_obs_fts', False),
+            obs_resolution = checkpoint.get('obs_resolution', 30),
+        )
+
+        clean_state_dict = {
+            k: v for k, v in checkpoint['model_state_dict'].items()
+            if not k.startswith(('loss.', 'loss_metric.', 'metrics.'))
+        }   # do not load collision loss weights
+
+        model.load_state_dict(clean_state_dict)
+        model.to(device)
+        model.device = device
+
+        return model
+
     def save_model(self, path: str) -> None:
-        pass
+        """Save model weights to checkpoint file."""
+        clean_state_dict = {
+            k: v for k, v in self.state_dict().items()
+            if not k.startswith(('loss.', 'loss_metric.', 'metrics.'))
+        }   # do not store collision loss weights
+
+        torch.save({
+            'model_class_name': self.__class__.__name__,
+            'model_state_dict': clean_state_dict,
+            'individual_fts_dim': self.individual_fts_dim,
+            'interaction_fts_dim': self.interaction_fts_dim,
+            'obstacle_fts_dim': self.obstacle_fts_dim,
+            'hidden_dims': self.hidden_dims,
+            'dropout': self.dropout,
+            'batch_norm': self.batch_norm,
+            'feature_dropout': self.feature_dropout,
+            'layer_norm': self.layer_norm,
+            'static_obs_fts': self.static_obs_fts,
+            'obs_resolution': self.obs_resolution,
+        }, path + '.pth')

@@ -3,38 +3,23 @@ import utils.config as config
 from models.base_model import BaseModel
 
 class DirectNet(BaseModel):
-    def __init__(
-        self, 
-        individual_fts_dim: int, 
-        interaction_fts_dim: int, 
-        obstacle_fts_dim: int, 
-        hidden_dims: tuple[list[int], list[int]],
-        dropout: float,
-        batch_norm: bool,
-        feature_dropout: float,
-        layer_norm: bool
-    ):
-        super(DirectNet, self).__init__()
-        self.individual_fts_dim = individual_fts_dim
-        self.interaction_fts_dim = interaction_fts_dim
-        self.obstacle_fts_dim = obstacle_fts_dim
-        hidden_dims = ([hidden_dims[0]], hidden_dims[1:]) if isinstance(hidden_dims, list) else hidden_dims
-        self.hidden_dims = hidden_dims
-        self.output_dim = 2
-        self.dropout = dropout
-        self.batch_norm = batch_norm
-        self.feature_dropout = feature_dropout
-        self.layer_norm = layer_norm
-
-        self._fcs_interaction = self._build_mlp(interaction_fts_dim, hidden_dims[0][:-1], hidden_dims[0][-1], feature_dropout, layer_norm=layer_norm)
-        self._fcs_obstacle = self._build_mlp(obstacle_fts_dim, hidden_dims[0][:-1], hidden_dims[0][-1], feature_dropout, layer_norm=layer_norm)
+    def __init__(self, **kwargs):
+        super(DirectNet, self).__init__(**kwargs)
 
         # make for hidden_dims of fcs
-        combined_input_dim = individual_fts_dim + 2 * hidden_dims[0][-1]
-        self.fcs_combined = self._build_mlp(combined_input_dim, hidden_dims[1], self.output_dim, dropout, batch_norm=batch_norm)
+        combined_input_dim = (self.individual_fts_dim + self.hidden_dims[0][-1]
+                              + (self.obstacle_fts_dim if self.static_obs_fts else self.hidden_dims[0][-1]))
+        self.fcs_combined = self._build_mlp(
+            input_dim=combined_input_dim,
+            hidden_dims=self.hidden_dims[1],
+            output_dim=self.output_dim,
+            dropout=self.dropout,
+            batch_norm=self.batch_norm
+        )
 
         if config.TORCH_COMPILE:
             self.forward_single = torch.compile(self.forward_single, fullgraph=True)
+            self.batched_frames_cls.torch_compile()
 
     def forward_single(
         self, 
@@ -45,53 +30,10 @@ class DirectNet(BaseModel):
         # x_individual.shape: [batch_size, individual_fts_dim] 
         # x_interaction.shape: [batch_size, l, interaction_fts_dim]
         # x_obstacle.shape: [batch_size, k, obstacle_fts_dim]
-        x_interaction, interaction_mask = interaction_features
-        x_obstacle, obstacle_mask = obstacle_features
-        x_interaction = self._process_feature(x_interaction, self._fcs_interaction, interaction_mask)
-        x_obstacle = self._process_feature(x_obstacle, self._fcs_obstacle, obstacle_mask)
+        x_interaction = self._process_interaction(interaction_features)
+        x_obstacle = self._process_obstacle(obstacle_features)
+
         combined_features = torch.cat([x_individual, x_interaction, x_obstacle], dim=-1)
         output = self.fcs_combined(combined_features)
 
         return output
-
-    def save_model(self, path: str) -> None:
-        torch.save({
-            'model_state_dict': self.state_dict(),
-            'individual_fts_dim': self.individual_fts_dim,
-            'interaction_fts_dim': self.interaction_fts_dim,
-            'obstacle_fts_dim': self.obstacle_fts_dim,
-            'hidden_dims': self.hidden_dims,
-            'dropout': self.dropout,
-            'batch_norm': self.batch_norm,
-            'feature_dropout': self.feature_dropout,
-            'layer_norm': self.layer_norm,
-        }, path + '.pth')
-
-    @staticmethod
-    def from_weight_file(path: str, device: str | torch.device = "cpu") -> "DirectNet":
-        checkpoint = torch.load(path, map_location=device, weights_only=True)
-        individual_fts_dim = checkpoint['individual_fts_dim']
-        interaction_fts_dim = checkpoint['interaction_fts_dim']
-        obstacle_fts_dim = checkpoint['obstacle_fts_dim']
-        hidden_dims = checkpoint['hidden_dims']
-        dropout = checkpoint['dropout']
-        batch_norm = checkpoint.get('batch_norm', False)
-        feature_dropout = checkpoint.get('feature_dropout', 0.0)
-        layer_norm = checkpoint.get('layer_norm', False)
-
-        model = DirectNet(
-            individual_fts_dim=individual_fts_dim,
-            interaction_fts_dim=interaction_fts_dim,
-            obstacle_fts_dim=obstacle_fts_dim,
-            hidden_dims=hidden_dims,
-            dropout=dropout,
-            batch_norm=batch_norm,
-            feature_dropout=feature_dropout,
-            layer_norm=layer_norm,
-        )
-
-        model.load_state_dict(checkpoint['model_state_dict'])
-        model.to(device)
-        model.device = device
-
-        return model
