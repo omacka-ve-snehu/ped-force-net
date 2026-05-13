@@ -8,6 +8,13 @@ T = TypeVar('T', bound='Point2D')
 
 @dataclass(frozen=True)
 class Point2D:
+    """
+    Class representing a point/vector in 2D space, where np_array is the underlying container. Provides methods for
+    arithmetic operations with vectors/scalars (e.g., addition, subtraction, etc.)
+
+    Attributes:
+        np_array: The underlying container.
+    """
     np_array: np.array = field(init=False)
 
     def __init__(self, x: Optional[Any] = None, y: Optional[float] = None, np_array: Optional[np.ndarray] = None):
@@ -146,6 +153,9 @@ class Point2D:
         return result_type(avg_dx, avg_dy)
 
     def is_within(self, bottom_left: "Point2D", top_right: "Point2D") -> bool:
+        """
+        Determines whether a point is within the bounding rectangle given by bottom-left and top-right coordinates.
+        """
         return (
             np.all(np.logical_and(bottom_left.np_array <= self.np_array,
                         self.np_array <= top_right.np_array))
@@ -168,6 +178,7 @@ class Velocity(Point2D):
 
     @staticmethod
     def from_points(positions: list[Point2D], delta_time: float) -> "Velocity":
+        """Calculates the velocity from positions using the finite difference method."""
         return Point2D.calculate_average_change(positions, delta_time, Velocity)
 
 
@@ -179,6 +190,7 @@ class Acceleration(Point2D):
 
     @staticmethod
     def from_velocities(velocities: list[Velocity], delta_time: float) -> "Acceleration":
+        """Calculates the acceleration from velocities using the finite difference method."""
         return Point2D.calculate_average_change(velocities, delta_time, Acceleration)
 
 def kinematic_equation(cur_positions: Any, cur_velocities: Any, cur_accelerations: Any, delta_times: Any) -> tuple[Any, Any]:
@@ -210,6 +222,7 @@ def closest_point_on_line(point: Point2D, line_start: Point2D, line_end: Point2D
 
 @dataclass(frozen=True)
 class ForceDecomposition:
+    """Decomposes total force into three components as in the SFM."""
     desired: Acceleration
     repulsive_obs: Acceleration
     repulsive_agents: Acceleration
@@ -249,6 +262,7 @@ class Line2D:
         )
 
     def dist(self, p: Point2D) -> float:
+        """Calculates the distance between itself and a point."""
         if self.p1 == self.p2:
             return (p - self.p1).magnitude()
         closest_point = closest_point_on_line(p, self.p1, self.p2)
@@ -258,7 +272,7 @@ class Line2D:
     def save(self) -> dict:
         return {
             "p1": self.p1.save(),
-            "p2": self.p1.save(),
+            "p2": self.p2.save(),
         }
 
     @staticmethod
