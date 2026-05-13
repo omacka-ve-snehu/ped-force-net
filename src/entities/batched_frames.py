@@ -1,3 +1,5 @@
+from typing import Optional
+
 import torch
 import numpy as np
 
@@ -125,26 +127,46 @@ class BatchedFrames:
 
     @staticmethod
     def compute_interaction_features(
-        person_positions: torch.Tensor,  # (batch_size, 2)
-        person_velocities: torch.Tensor,  # (batch_size, 2)
-        other_positions: torch.Tensor,  # (batch_size, M, 2)
-        other_velocities: torch.Tensor,  # (batch_size, M, 2)
-        epsilon: float
-    ) -> torch.Tensor:
-        diffs = (other_positions - person_positions[:, None, :]) # (batch_size, M, 2)
-        distances = torch.norm(diffs, dim=2, keepdim=True)  # (batch_size, M, 1)
-        directions = diffs / (distances + epsilon)  # (batch_size, M, 2)
-        vel_diffs = (other_velocities - person_velocities[:, None, :])  # (batch_size, M, 2)
-        relative_velocities = torch.norm(vel_diffs, dim=2, keepdim=True)  # (batch_size, M, 1)
-        alignments = torch.sum(person_velocities[:, None, :] * directions, dim=2, keepdim=True)  # (batch_size, M, 1)
+        person_positions: torch.Tensor,     # (batch_size, 2)
+        person_velocities: torch.Tensor,    # (batch_size, 2)
+        other_positions: torch.Tensor,      # (batch_size, m_others, 2)
+        other_velocities: torch.Tensor,     # (batch_size, m_others, 2)
+        other_mask: torch.Tensor,           # (batch_size, m_others)
+        line_obstacles: torch.Tensor,       # (batch_size, n_walls, 2, 2)
+        obstacle_mask: torch.Tensor,        # (batch_size, n_walls)
+        return_distances: bool = False,
+    ) -> tuple[tuple[torch.Tensor, torch.Tensor], Optional[torch.Tensor]]:
+        """Computes interaction features and an occlusion mask (pedestrians behind walls)."""
+        epsilon = BatchedFrames.eps
+        person_radius = 0.2
+        distances, directions = get_magnitude_and_direction(other_positions - person_positions[:, None, :], epsilon)
 
-        interaction_features = torch.cat((
-            distances,         # Distance (batch_size, M, 1)
-            directions,        # Direction components (batch_size, M, 2)
-            relative_velocities,  # Relative velocity (batch_size, M, 1)
-            alignments         # Alignment (batch_size, M, 1)
-        ), dim=2)  # Shape: (batch_size, M, 5)
-        return interaction_features
+        p1, p2 = line_obstacles[:, :, 0], line_obstacles[:, :, 1]  # (batch_size, n_walls, 2)
+        # targets on the other pedestrians
+        perp_directions = torch.stack([-directions[..., 1], directions[..., 0]], dim=-1)  # (batch_size, m_others, 2)
+        targets = torch.stack([
+            other_positions + (person_radius * perp_directions),
+            other_positions - (person_radius * perp_directions)
+        ], dim=-2)
+
+        # determine visibility
+        intersects = BatchedFrames.compute_intersect_mask(p1, p2, person_positions, targets)
+        intersects = intersects & obstacle_mask.view(line_obstacles.shape[0], 1, 1, line_obstacles.shape[1])
+        is_target_visible = ~(intersects.any(dim=-1))
+        vis_mask = is_target_visible.any(dim=-1)
+        other_mask = other_mask & vis_mask
+
+        vel_diffs = other_velocities - person_velocities[:, None, :]  # (batch_size, m_others, 2)
+        relative_velocities = torch.norm(vel_diffs, dim=2, keepdim=True)  # (batch_size, m_others, 1)
+        alignments = torch.sum(person_velocities[:, None, :] * directions, dim=2, keepdim=True)  # (batch_size, m_others, 1)
+
+        interaction_features = torch.cat(
+            [distances, directions, relative_velocities, alignments], dim=2
+        )  # Shape: (batch_size, m_others, 5)
+
+        if return_distances:
+            return (interaction_features, other_mask), interaction_features[:, :, 0]
+        return (interaction_features, other_mask), None
 
     @staticmethod
     def get_interaction_feature_mapping():
@@ -265,11 +287,15 @@ class BatchedFrames:
             person_goals=self.person_goals,
             return_positions=return_positions
         )
-        interaction_features = self.compute_interaction_features(
+        interaction, int_distances = self.compute_interaction_features(
             person_positions=self.person_positions,
             person_velocities=self.person_velocities,
             other_positions=self.other_positions[:,self.step,:,:],
-            other_velocities=self.other_velocities[:,self.step,:,:]
+            other_velocities=self.other_velocities[:,self.step,:,:],
+            other_mask=self.other_mask[:,self.step,:],
+            line_obstacles=self.obstacles,
+            obstacle_mask=self.obstacle_mask,
+            return_distances=return_distances
         )
         obstacle, obs_distances = self.compute_obstacle_features(
             person_positions=self.person_positions,
@@ -280,7 +306,6 @@ class BatchedFrames:
             n_points=n_points,
             return_distances=return_distances
         )
-        interaction = (interaction_features, self.other_mask[:,self.step,:,:])
         # mark dynamic dimensions for torch.compile
         torch._dynamo.mark_dynamic(interaction[0], 1)
         torch._dynamo.mark_dynamic(interaction[1], 1)
@@ -290,7 +315,6 @@ class BatchedFrames:
 
         features = (individual_features, interaction, obstacle)
         if return_distances:
-            int_distances = interaction[0][0]
             collision_feats = int_distances, obs_distances
             return features, collision_feats
 
