@@ -19,7 +19,11 @@ def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
 
 def find_scenes(dataset_folder: str | Path):
-    index = {}  
+    """
+    Returns a dictionary of scene names and their corresponding dataset names and filepaths found in a dataset folder.
+    A dataset folder may contain more nested dataset folders.
+    """
+    index = {}
     for filepath in Path(dataset_folder).rglob("*.txt"):
         scene_name = filepath.stem
         dataset_name = filepath.parent.name
@@ -27,6 +31,10 @@ def find_scenes(dataset_folder: str | Path):
     return index
 
 def dataset_index_from_scene_index(scene_index: dict):
+    """
+    Given a dictionary of scenes and their corresponding dataset names and filepaths, returns a dictionary indexed by
+    dataset names
+    """
     dataset_index = {}
     for scene_name, (dataset_name, filepath) in scene_index.items():
         if dataset_name not in dataset_index:
@@ -35,7 +43,24 @@ def dataset_index_from_scene_index(scene_index: dict):
             dataset_index[dataset_name].append((filepath, scene_name))
     return dataset_index
 
-def resolve_scenes (dataset_folder: str | Path, val_scene_names: list[str], train_scene_names: list[str] = None, exclude: bool = False):
+def resolve_scenes (
+    dataset_folder: str | Path,
+    val_scene_names: list[str],
+    train_scene_names: list[str] = None,
+    exclude: bool = False
+):
+    """Resolves scenes from a dataset folder, splitting them into training and validation scenes. If no train scenes
+    are specified, all scenes found in dataset folder that aren't in val_scene_names will be considered as training
+    scenes.
+
+    Args:
+        dataset_folder: Path to the dataset folder.
+        val_scene_names: List of validation scene names.
+        train_scene_names: List of training scene names.
+        exclude: Whether to exclude scenes specified in train_scene_names.
+    Returns:
+        A tuple of train and validation dictionaries mapping keys to the corresponding list of scenes and their filepaths.
+    """
     dataset_folder = Path(dataset_folder)
     scene_index = find_scenes(dataset_folder)
 
@@ -67,12 +92,12 @@ def resolve_scenes (dataset_folder: str | Path, val_scene_names: list[str], trai
         train_scene_index = scene_index
 
     return dataset_index_from_scene_index(train_scene_index), dataset_index_from_scene_index(val_scene_index)
-                
 
 def load_scene(
     dataset_folder: str | Path,
     scene_file: str,
     scene_name: str | None,
+    metadata_path: str | Path = None,
     fdm_win_size: int = 20,
     rotate: float = 0.0,
     print_progress: bool = True
@@ -84,6 +109,7 @@ def load_scene(
         dataset_folder: Path to dataset directory.
         scene_file: JSON file name (e.g., 'b160.json').
         scene_name: Optional scene name; defaults to stem of scene_file.
+        metadata_path: Optional metadata path.
         fdm_win_size: Finite difference method window size.
         rotate: Rotation angle in degrees to rotate the scene by.
         print_progress: Print progress bar.
@@ -101,14 +127,13 @@ def load_scene(
         scene_name = scene_path.stem  # filename without extension
 
     dataset = SceneDataset.from_loaders(
-        [JulichDatasetLoader([(str(scene_path), scene_name)], rotate=rotate)],
+        [JulichDatasetLoader([(scene_path, scene_name)], metadata_path=metadata_path, rotate=rotate)],
         print_progress=print_progress
     )
     dataset = dataset.approximate_velocities(fdm_win_size, "backward", print_progress=print_progress)
     scene = next(iter(dataset.scenes.values()))
 
     return scene, dataset
-
 
 def load_model(model_folder: str | Path, model_file: str, model_type: str, device: str = "cpu"):
     """
