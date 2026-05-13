@@ -8,8 +8,6 @@ from data.julich_dataset_loader import JulichDatasetLoader
 from models.predictor import Predictor
 from models.direct_net import DirectNet
 from models.fusion_net import FusionNet
-from models.social_force import SocialForce
-from models.social_force_b160 import SocialForceB160
 from entities.scene import Scene
 
 def set_seed(seed: int) -> None:
@@ -158,10 +156,6 @@ def load_model(model_folder: str | Path, model_file: str, model_type: str, devic
         model = FusionNet.from_weight_file(str(model_path), device = device)
     elif model_type == "direct_net":
         model = DirectNet.from_weight_file(str(model_path), device = device)
-    elif model_type == "social_force":
-        model = SocialForce.from_weight_file(str(model_path), device = device)
-    elif model_type == "social_force_b160":
-        model = SocialForceB160.from_weight_file(str(model_path), device = device)
     else:
         raise ValueError(f"Unsupported model type: {model_type}")
 

@@ -5,6 +5,20 @@ from typing import Optional, Callable
 
 @dataclass(frozen=True)
 class Person:
+    """
+    Dataclass representing a person in a specific frame.
+
+    Attributes:
+        id: The unique id of the person.
+        position: The position of the person in the frame.
+        goal: The goal of the person.
+        velocity: The velocity of the person in the frame.
+        acceleration: The acceleration of the person in the frame.
+        forces: Acceleration decomposed into desired, repulsive interaction and repulsive obstacle forces.
+        interaction_mask: A boolean mask indicating whether the person sees other pedestrians in the frame.
+        ray_points: A list of directions and distances of points on wall segments that the person sees.
+    """
+
     id: int
     position: Point2D
     goal: Line2D

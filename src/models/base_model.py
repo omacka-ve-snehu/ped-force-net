@@ -44,7 +44,8 @@ class BaseModel(TrainableModule, ABC):
         self._fcs_interaction = self._build_mlp(
             input_dim=interaction_fts_dim,
             hidden_dims=hidden_dims[0][:-1],
-            output_dim=hidden_dims[0][-1]
+            output_dim=hidden_dims[0][-1],
+            dropout=0.0
         )
         self._process_interaction = lambda x: self._process_feature(x[0], self._fcs_interaction, x[1])
 
@@ -52,7 +53,8 @@ class BaseModel(TrainableModule, ABC):
             self._fcs_obstacle = self._build_mlp(
                 input_dim=obstacle_fts_dim,
                 hidden_dims=hidden_dims[0][:-1],
-                output_dim=hidden_dims[0][-1]
+                output_dim=hidden_dims[0][-1],
+                dropout=0.0
             )
             self._process_obstacle = lambda x: self._process_feature(x[0], self._fcs_obstacle, x[1])
             self.batched_frames_cls = BatchedFramesRays
