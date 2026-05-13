@@ -37,33 +37,15 @@ class TorchSceneDataset(torch.utils.data.Dataset):
         self.scene_info.share_memory_()
 
     @staticmethod
-    def _compute_scene_info(scene: Scene) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """
-        Computes scene-specific data.
+    def _compute_scene_info(scene: Scene) -> tuple:
+        """A static method that precomputes scene specific info that is collected during training/validation.
 
-        Parameters
-        ----------
-            scene: Scene
-
-        Returns
-        -------
-        positions_by_frame: torch.Tensor
-            Positions of valid (have velocity) persons per frame
-
-        velocities_by_frame: torch.Tensor
-            Velocities of valid persons per frame
-
-        persons_mask_by_frame: torch.Tensor
-            Mask of valid persons in the scene per frame
-
-        goals: torch.Tensor
-            Mapping of person_id to their goal
-
-        obstacles_by_scene: torch.Tensor
-            Scene's obstacles
-
-        person_id_map: np.ndarray
-            Mapping of person_id to torch.Tensor index per frame
+        Returns:
+            Returns left-aligned tensors of position and velocities of persons at each frame, along with a boolean mask
+            masking out non-present persons at that corresponding frame. Since left-aligning the tensors causes the
+            person ids and their actual indices in the tensors to be misaligned, a mapping from an id to an index
+            ensures that the information can be retrieved. Lastly, person goals and obstacles that are considered to be
+            static are gathered.
         """
         frame_offset = next(iter(scene.frames.items()))[0]
         frame_ids = scene.frames.keys() # already sorted
@@ -112,18 +94,11 @@ class TorchSceneDataset(torch.utils.data.Dataset):
 
     def _compute_samples(self, scenes: Scenes) -> np.ndarray:
         """
-        Computes samples (data points for training) for each scene, as well as scene-specific info.
+        A method precomputing rudimentary info of the samples and scene-specific info, the combination of which is
+        then used to compute the actual samples.
 
-        Parameters
-        ----------
-            scenes: Scenes
-
-        Returns
-        -------
-        samples: np.ndarray
-            A sample is a tuple consisting of (person_id, scene_index, end_frame, max_num_persons), where each
-            scene_id (string) is replaced with scene_index (integer). max_num_persons refers to the maximum number of
-            people that appear in pred_steps + 1 frames.
+        Returns:
+            A list of samples, where each sample is a tuple (person_id, scene_index, end_frame, max_num_persons).
         """
         total_samples = 0
         for scene_id, scene in scenes.items():
@@ -253,12 +228,37 @@ class TorchSceneDataset(torch.utils.data.Dataset):
                 gt_next_indices = torch.arange(start = start_frame + 1, end = end_frame + 1, step = f_step)
                 gt_next_positions[i] = scene.positions_by_frame[gt_next_indices, person_indices[1:]]
 
-        if max_persons_batch > 1:
-            batched_positions = batched_positions[:,:,:max_persons_batch - 1]   # resizes to match the max number of other persons   
+        if max_persons_batch > 1: # resizes the tensors to match the maximum number of other persons
+            batched_positions = batched_positions[:,:,:max_persons_batch - 1]
             batched_velocities = batched_velocities[:,:,:max_persons_batch - 1]
             batched_persons_mask = batched_persons_mask[:,:,:max_persons_batch - 1]
 
-        batched_features = (
+        if self.augmentation > 0:
+            angles = 2 * torch.pi * torch.rand((batch_size,), dtype=torch.float32)
+            flips = torch.where(torch.rand((batch_size,)) > 0.5, -1.0, 1.0)
+            cos_angles = torch.cos(angles)
+            sin_angles = torch.sin(angles)
+
+            r_mat = torch.stack([
+                torch.stack([flips * cos_angles, -sin_angles], dim=1),
+                torch.stack([flips * sin_angles, cos_angles], dim=1)
+            ], dim=1).to(self.dtype)
+
+            batched_positions = torch.einsum('bxy,btpy->btpx', r_mat, batched_positions).contiguous()
+            batched_velocities = torch.einsum('bxy,btpy->btpx', r_mat, batched_velocities).contiguous()
+
+            batched_obstacles = torch.einsum('bxy,boiy->boix', r_mat, batched_obstacles).contiguous()
+            flip_indices = (flips < 0)
+            if flip_indices.any():
+                batched_obstacles[flip_indices] = batched_obstacles[flip_indices].flip(dims=[2]).contiguous()
+
+            focus_positions = torch.einsum('bxy,by->bx', r_mat, focus_positions).contiguous()
+            focus_velocities = torch.einsum('bxy,by->bx', r_mat, focus_velocities).contiguous()
+            focus_goals = torch.einsum('bxy,biy->bix', r_mat, focus_goals).contiguous()
+            if gt_next_positions is not None:
+                gt_next_positions = torch.einsum('bxy,bty->btx', r_mat, gt_next_positions).contiguous()
+
+        batched_data = (
             person_ids,
             delta_time,
             pred_steps,
@@ -266,7 +266,7 @@ class TorchSceneDataset(torch.utils.data.Dataset):
             (batched_positions, batched_velocities, batched_persons_mask),
             (batched_obstacles, batched_obstacles_mask)
         )
-        return batched_features, gt_next_positions
+        return batched_data, gt_next_positions
 
     @staticmethod
     def prepare_prediction_batch(frame) -> Optional[BatchedFrames]:

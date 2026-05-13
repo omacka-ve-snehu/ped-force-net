@@ -20,15 +20,13 @@ class BaseModel(TrainableModule, ABC):
 
     def forward(self, batched_frames: BatchedFrames) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         pred_next_pos_all_steps = []
-        delta_t = batched_frames.get_delta_times().unsqueeze(-1)
         if self.collision_penalty:
             agent_dists_all_steps = []
             obstacle_dists_all_steps = []
             obstacle_masks_all_steps = []
-            agent_dists, obstacle_dists = None, None
 
         for step in range(batched_frames.steps_count):
-            with torch.autocast(device_type=str(self.device), enabled=False):
+            with torch.autocast(device_type=self.device.type, enabled=False):
                 if self.collision_penalty and step > 0:
                     features, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
                 else:
@@ -36,7 +34,6 @@ class BaseModel(TrainableModule, ABC):
 
             pred_accs = self.forward_single(*features)
             pred_accs = pred_accs[0] if isinstance(pred_accs, tuple) else pred_accs  # Handle models that return (total, components)
-            pred_accs = torch.clamp(pred_accs, min=-10.0 * delta_t, max=10.0 * delta_t)
             new_pos, new_vel = self.apply_predictions(
                 cur_positions=batched_frames.person_positions,
                 cur_velocities=batched_frames.person_velocities,

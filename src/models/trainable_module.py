@@ -7,13 +7,11 @@ from entities.batched_frames import BatchedFrames
 class TrainableModule(torch.nn.Module):
     """A simple Keras-like module for training with raw PyTorch.
 
-    The module provides fit/evaluate/predict methods, computes loss and metrics,
-    and generates both TensorBoard and console logs. By default, it uses GPU
-    if available, and CPU otherwise. Additionally, it offers a Keras-like
-    initialization of the weights.
+    The module provides fit/evaluate/predict methods, computes loss and metrics, and generates both TensorBoard and
+    console logs. By default, it uses GPU if available, and CPU otherwise.
 
-    The current implementation supports models with either single input or
-    a tuple of inputs; however, only one output is currently supported.
+    The current implementation supports models with either single input or a tuple of inputs; however, only one output
+    is currently supported.
     """
     from torch.utils.tensorboard import SummaryWriter as _SummaryWriter
     from time import time as _time
@@ -28,17 +26,20 @@ class TrainableModule(torch.nn.Module):
         metrics={},
         logdir=None,
         device="cpu",
+        collision_penalty=False,
         **kwargs
     ):
         """Configure the module process.
 
-        - `optimizer` is the optimizer to use for training;
-        - `schedule` is an optional learning rate scheduler used after every batch;
-        - `loss` is the loss function to minimize;
-        - `metrics` is a dictionary of additional metrics to compute;
-        - `logdir` is an optional directory where TensorBoard logs should be written;
-        - `device` is the device to use; when "auto", `cuda` is used when available, `cpu` otherwise.
-        - `**kwargs` any additional keyword arguments to pass to child class
+        Args:
+            optimizer: The optimizer to use for training.
+            schedule: An optional learning rate scheduler used after every batch.
+            loss: The loss function to minimize.
+            metrics: A dictionary of additional metrics to compute.
+            logdir: An optional directory where TensorBoard logs should be written.
+            device: The device to use; when "auto", `cuda` is used when available, `cpu` otherwise.
+            collision_penalty: If true, a collision penalty is added to the loss function.
+            **kwargs: Any additional keyword arguments to pass to child class.
         """
         self.optimizer = optimizer
         self.schedule = schedule
@@ -47,6 +48,7 @@ class TrainableModule(torch.nn.Module):
         self.logdir, self._writers = logdir, {}
         self.device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device)
         self.scaler = torch.amp.GradScaler(device=str(self.device))
+        self.collision_penalty = collision_penalty
         for k, v in kwargs.items():
             setattr(self, k, v)
 
@@ -66,14 +68,13 @@ class TrainableModule(torch.nn.Module):
     def fit(self, dataloader, epochs, dev=None, callbacks=[], verbose=1):
         """Train the model on the given dataset.
 
-        - `dataloader` is the training dataset, each element a pair of inputs and an output;
-          the inputs can be either a single tensor or a tuple of tensors;
-        - `dev` is an optional development dataset;
-        - `epochs` is the number of epochs to train;
-        - `callbacks` is a list of callbacks to call after each epoch with
-          arguments `self`, `epoch`, and `logs`;
-        - `verbose` controls the verbosity: 0 for silent, 1 for persistent progress bar,
-          2 for a progress bar only when writing to a console.
+        Args:
+            dataloader: The training dataset, each element a pair of inputs for a BatchedFrames instance and an output.
+            dev: An optional validation dataset.
+            epochs: The number of epochs to train.
+            callbacks: A list of callbacks to call after each epoch with arguments `self`, `epoch`, and `logs`.
+            verbose: Controls the verbosity: 0 for silent, 1 for persistent progress bar, 2 for a progress bar only
+            when writing to a console.
         """
         logs = {}
         for epoch in range(epochs):
@@ -82,13 +83,12 @@ class TrainableModule(torch.nn.Module):
             self.metrics.reset()
             start = self._time()
             epoch_message = f"Epoch={epoch+1}/{epochs}"
-            data_and_progress = self._tqdm(
-                dataloader, epoch_message, unit="batch", leave=False, disable=None if verbose == 2 else not verbose)
+            data_and_progress = self._tqdm(dataloader, epoch_message, unit="batch", leave=False, disable=verbose != 1)
 
             for step, (xs_tuple, ys) in enumerate(data_and_progress):
                 xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
                 ys = ys.to(self.device, non_blocking=True)
-                if verbose == 1 and step%25 == 0:
+                if verbose == 1 and step%25 == 0:   # intentional skipping to save CPU to GPU transfers
                     logs = self.train_step(xs, ys, return_logs=True)
                     message = [epoch_message] + [f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()]
                     data_and_progress.set_description(" ".join(message), refresh=False)
@@ -109,20 +109,17 @@ class TrainableModule(torch.nn.Module):
         return logs
 
     def train_step(self, xs, ys, return_logs: bool = False):
-        """An overridable method performing a single training step.
-
-        A dictionary with the loss and metrics should be returned."""
+        """
+        An overridable method performing a single training step.
+        A dictionary with the loss and metrics should be returned.
+        """
         self.optimizer.zero_grad(set_to_none=True)
-        if getattr(self, "augmentation", 0) > 0:
-            ys = xs.apply_augmentation(ys)
 
-        with torch.autocast(device_type=str(self.device), dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16):
+        with torch.autocast(device_type=self.device.type, dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float32):
             y_pred = self.forward(xs)
             loss = self.compute_loss(y_pred, ys, xs)
         unscaled_loss = loss.detach()
         self.scaler.scale(loss).backward()
-        self.scaler.unscale_(self.optimizer)
-        torch.nn.utils.clip_grad_norm_(self.parameters(), max_norm=1.0)
         self.scaler.step(self.optimizer)
         self.scaler.update()
         with torch.no_grad():
@@ -152,9 +149,10 @@ class TrainableModule(torch.nn.Module):
     def evaluate(self, dataloader, verbose=1):
         """An evaluation of the model on the given dataset.
 
-        - `dataloader` is the dataset to evaluate on, each element a pair of inputs
-          and an output, the inputs either a single tensor or a tuple of tensors;
-        - `verbose` controls the verbosity: 0 for silent, 1 for a single message."""
+        Args:
+            dataloader: The validation dataset, each element a pair of inputs for a BatchedFrames instance and an output.
+            verbose: Controls the verbosity: 0 for silent, 1 for a single message.
+        """
         self.eval()
         self.loss_metric.reset()
         self.metrics.reset()
@@ -166,26 +164,29 @@ class TrainableModule(torch.nn.Module):
         return logs
 
     def test_step(self, xs, ys):
-        """An overridable method performing a single evaluation step.
-
-        A dictionary with the loss and metrics should be returned."""
+        """
+        An overridable method performing a single evaluation step.
+        A dictionary with the loss and metrics should be returned.
+        """
         with torch.no_grad():
             y_pred = self.forward(xs)
             self.loss_metric.update(self.compute_loss(y_pred, ys, xs))
             return {"loss": self.loss_metric.compute()} | self.compute_metrics(y_pred, ys, xs)
 
     def predict(self, dataloader, as_numpy=True, device=None):
-        """Compute predictions for the given dataset.
+        """
+        Compute predictions for the given dataset.
 
-        - `dataloader` is the dataset to predict on, each element either
-          directly the input or a tuple whose first element is the input;
-          the input can be either a single tensor or a tuple of tensors;
-        - `as_numpy` is a flag controlling whether the output should be
-          converted to a numpy array or kept as a PyTorch tensor.
+        Args:
+            dataloader: The dataset to predict on, each element either directly the input or a tuple whose first element
+            is the input; the input can be either a single tensor or a tuple of tensors;
+            as_numpy: Flag controlling whether the output should be converted to a numpy array or kept as a PyTorch
+            tensor.
 
-        The method returns a Python list whose elements are predictions
-        of the individual examples. Note that if the input was padded, so
-        will be the predictions, which will then need to be trimmed."""
+        Returns:
+            Python list whose elements are predictions of the individual examples. Note that if the input was padded, so
+            will be the predictions, which will then need to be trimmed.
+        """
         self.eval()
         predictions = []
         for batch in dataloader:

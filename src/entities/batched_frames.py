@@ -51,36 +51,6 @@ class BatchedFrames:
 
         return self
 
-    def apply_augmentation(self, ys: torch.Tensor | None = None) -> torch.Tensor:
-        batch_size = len(self.person_ids)
-        device = self.person_positions.device
-        dtype = self.person_positions.dtype
-
-        angles = 2 * torch.pi * torch.rand((batch_size,), dtype=torch.float32, device=device)
-        flips = torch.where(torch.rand((batch_size,), device=device) > 0.5, -1.0, 1.0)
-        cos_angles = torch.cos(angles)
-        sin_angles = torch.sin(angles)
-
-        r_mat = torch.stack([
-            torch.stack([flips * cos_angles, -sin_angles], dim=1),
-            torch.stack([flips * sin_angles, cos_angles], dim=1)
-        ], dim=1).to(dtype)
-
-        self.person_positions = torch.einsum('bxy,by->bx', r_mat, self.person_positions).contiguous()
-        self.person_velocities = torch.einsum('bxy,by->bx', r_mat, self.person_velocities).contiguous()
-        self.person_goals = torch.einsum('bxy,biy->bix', r_mat, self.person_goals).contiguous()
-
-        self.other_positions = torch.einsum('bxy,btpy->btpx', r_mat, self.other_positions).contiguous()
-        self.other_velocities = torch.einsum('bxy,btpy->btpx', r_mat, self.other_velocities).contiguous()
-
-        self.obstacles = torch.einsum('bxy,boiy->boix', r_mat, self.obstacles).contiguous()
-        flip_indices = (flips < 0)
-        self.obstacles[flip_indices] = self.obstacles[flip_indices].flip(dims=[2])
-
-        if ys is not None:
-            ys = torch.einsum('bxy,bty->btx', r_mat, ys).contiguous()
-        return ys
-
     def update(self, new_person_positions: torch.Tensor, new_person_velocities: torch.Tensor) -> None:
         self.person_positions = new_person_positions
         self.person_velocities = new_person_velocities
