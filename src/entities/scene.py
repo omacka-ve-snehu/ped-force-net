@@ -26,6 +26,12 @@ class Scene:
                 trajectory.append(person.position)
         return trajectory
 
+    def get_bounds(self) -> tuple[float, float, float, float]:
+        return self.bounding_box[0].x, self.bounding_box[0].y, self.bounding_box[1].x, self.bounding_box[1].y
+
+    def get_obstacles(self) -> list:
+        return next(iter(self.frames.values())).obstacles
+
     def normalized(
         self, 
         pos_scale: Callable[[Point2D], Point2D] = lambda x: x, 
