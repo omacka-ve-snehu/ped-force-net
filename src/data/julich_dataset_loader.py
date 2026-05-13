@@ -11,31 +11,38 @@ from entities.frame import Frames, Trajectories, Trajectory
 from tqdm import tqdm
 
 class JulichDatasetLoader(BaseLoader):
-    def __init__(self, paths_and_names = None, dataset_name: str = "", rotate: float = 0.0):
+    """Creates Scenes instances from loading .txt trajectory data and .json metadata for each scene.
+
+    Attributes:
+        paths_and_names: List of tuples (filepath, scene name).
+        dataset_name: Name of the dataset.
+        metadata: Metadata containing additional information besides trajectories.
+        rotate: Angle in degrees by which the scenes will be rotated.
+    """
+    def __init__(
+        self,
+        paths_and_names: list[tuple[Path, str]] = None,
+        metadata_path: Path | str = None,
+        dataset_name: str = "",
+        rotate: float = 0.0
+    ):
         self.paths_and_names = paths_and_names
         self.dataset_name = dataset_name
-        self.scene_metadata = {}
         self.rotate = rotate * math.pi / 180
-        if paths_and_names:
+        if metadata_path is not None or paths_and_names:
             path, _ = paths_and_names[0]
             dataset_path = Path(path).parent
             if dataset_name == "": self.dataset_name = dataset_path.name
-            self.metadata = self.load_metadata(dataset_path)
-
-    def add(self, paths_and_names: list[tuple[str, str]]):
-        self.paths_and_names.extend(paths_and_names)
-        if not self.dataset_name:
-            path, _ = paths_and_names[0]
-            dataset_path = Path(path).parent
-            self.dataset_name = dataset_path.name
-            self.metadata = self.load_metadata(path)
-        return self
+            self.metadata = self.load_metadata(dataset_path if metadata_path is None else metadata_path)
 
     @staticmethod
-    def load_metadata(path: str | Path) -> dict:
-        metadata_path = Path(path)/"metadata.json"
-        if not metadata_path.is_file():
-            raise FileNotFoundError(f"No metadata file found at {path}")
+    def load_metadata(metadata_path: str | Path) -> dict:
+        """If no metadata file was specified, tries to recover generic metadata.json file from the dataset folder."""
+        if not Path(metadata_path).is_file():
+            metadata_path = Path(metadata_path)/"metadata.json"
+            if not metadata_path.is_file():
+                raise FileNotFoundError(f"No metadata file found at {metadata_path}")
+
         metadata = {}
         with open(metadata_path, 'r') as file:
             metadata = json.load(file)
@@ -43,6 +50,7 @@ class JulichDatasetLoader(BaseLoader):
 
     @staticmethod
     def parse_file(path: str, scale_conversion: float) -> list[tuple[int, int, float, float]]:
+        """Parses trajectory file. Expects format: person_id frame_number x y."""
         parsed_data = []
         with open(path, 'r') as file:
             for line in file:
@@ -56,11 +64,13 @@ class JulichDatasetLoader(BaseLoader):
 
     @staticmethod
     def parse_point_string(point_str: str) -> Point2D:
+        """Parses point string. Expects format (x, y)."""
         coords = point_str.strip(" ()").split(",")
         return Point2D(float(coords[0]), float(coords[1]))
 
     @staticmethod
     def parse_bounding_box(bounding_box_str: str, rotate: float) -> tuple[Point2D, Point2D]:
+        """Parses bounding box string. Expects format ((x, y), (x, y))."""
         points = bounding_box_str.strip("()").split("), (")
         p1 = JulichDatasetLoader.parse_point_string(points[0])
         p2 = JulichDatasetLoader.parse_point_string(points[1])
@@ -73,6 +83,10 @@ class JulichDatasetLoader(BaseLoader):
 
     @staticmethod
     def parse_goal_string(goal_str: str, rotate: float) -> Line2D:
+        """
+        Parses goal string, which can be specified by a point or a tuple of points.
+        Expects format (x, y)/((x, y), (x, y)).
+        """
         goal_stripped = goal_str.strip("()").split(",")
         if len(goal_stripped) == 2:
             p = Point2D(float(goal_stripped[0]), float(goal_stripped[1])).rotate(rotate)
@@ -84,11 +98,13 @@ class JulichDatasetLoader(BaseLoader):
 
     @staticmethod
     def parse_goals_string(goals_str: str, rotate: float) -> list[Line2D]:
+        """Parses string containing all goals. Expects format (goal_string, goal_string,...)"""
         goals_stripped = goals_str.split(")), ((")
         return [JulichDatasetLoader.parse_goal_string(goal, rotate) for goal in goals_stripped]
 
     @staticmethod
-    def get_closest_goals(positions: dict[int, Point2D], goals: list[Line2D]) -> dict[int, Point2D]:
+    def get_closest_goals(positions: dict[int, Point2D], goals: list[Line2D]) -> dict[int, Line2D]:
+        """Finds goal positions of each person by finding the closest goal to their last position."""
         person_goals = dict()
         for person_id, last_position in positions.items():
             best_goal = goals[0]
@@ -103,22 +119,25 @@ class JulichDatasetLoader(BaseLoader):
 
     @staticmethod
     def parse_polygon_string(polygon_str: str) -> list[list[Point2D]]:
+        """Parses a polygon string. Expects WKT format."""
         def parse_coordinates(coord_str: str) -> list[Point2D]:
             coord_pairs = coord_str.strip("()").split(", ")
             points = [Point2D(float(x), float(y)) for x, y in (pair.split() for pair in coord_pairs)]
             return points
         ring_strs = polygon_str.replace("POLYGON ((", "").replace("))", "").split("), (")
-        rings = [parse_coordinates(ring) for ring in ring_strs]
+        rings = [parse_coordinates(ring) for ring in ring_strs if ring]
         return rings
 
     @staticmethod
     def _load_frames(
-            path: str,
-            boundaries: list[list[Point2D]],
-            goals: list[Line2D],
-            scale_conversion: float,
-            rotate: float
+        path: str | Path,
+        boundaries: list[list[Point2D]],
+        goals: list[Line2D],
+        scale_conversion: float,
+        rotate: float,
+        frame_step: int = 1
     ) -> Frames:
+        """Creates Frames instance from loaded trajectories and related metadata."""
         parsed_file = JulichDatasetLoader.parse_file(path, scale_conversion)
         parsed_file.sort(key=lambda item: (item[0], item[1]))
 
@@ -133,8 +152,10 @@ class JulichDatasetLoader(BaseLoader):
                 goal=person_goals[person_id]
             )
         trajectories = Trajectories({k: Trajectory(person_id=k, records=v) for k, v in trajectories_raw.items()})
-        frame_numbers = list(sorted(set([f_num for t in trajectories.values() for f_num in t.records.keys()])))
 
+        min_frame = min(item[1] for item in parsed_file)
+        max_frame = max(item[1] for item in parsed_file)
+        frame_numbers = list(range(min_frame, max_frame + 1, frame_step))
         obstacles = [
             LineObstacle(p1=obstacle[i].rotate(rotate), p2=obstacle[i + 1].rotate(rotate))
             for obstacle in boundaries
@@ -145,8 +166,9 @@ class JulichDatasetLoader(BaseLoader):
         return Frames.from_trajectories(trajectories, obstacles_dict)
 
     def load(self, print_progress: bool = True) -> Scenes:
+        """For each entry (filepath, scene_name), creates a Scene instance."""
         if len(self.paths_and_names) == 0:
-            return {}
+            return Scenes()
         scenes = {}
         for path, name in tqdm(
                 self.paths_and_names,
@@ -163,7 +185,7 @@ class JulichDatasetLoader(BaseLoader):
 
             scene = Scene(
                 id=f"{self.dataset_name}_{name}",
-                frames=JulichDatasetLoader._load_frames(path, boundaries, goals, scale_conversion, self.rotate),
+                frames=JulichDatasetLoader._load_frames(path, boundaries, goals, scale_conversion, self.rotate, frame_step),
                 bounding_box=bounding_box,
                 frame_step=frame_step,
                 fps=fps
