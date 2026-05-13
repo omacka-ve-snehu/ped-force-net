@@ -215,7 +215,17 @@ class Frames(OrderedDict[int, Frame]):
         for trajectory in trajectories.values():
             for frame_number, person in trajectory.records.items():
                 frame_dict[frame_number][trajectory.person_id] = person
-        
+
+        if frame_dict:
+            # Infer frame step from the two smallest consecutive occupied frame numbers
+            occupied = sorted(frame_dict.keys())
+            frame_step = occupied[1] - occupied[0] if len(occupied) > 1 else 1
+
+            min_f, max_f = occupied[0], occupied[-1]
+            for f_num in range(min_f, max_f + 1, frame_step):
+                if f_num not in frame_dict and f_num in obstacles:
+                    frame_dict[f_num] = {}
+
         frames = {
             frame_number: Frame(number=frame_number, persons=frame_persons, obstacles=obstacles[frame_number])
             for frame_number, frame_persons in frame_dict.items()

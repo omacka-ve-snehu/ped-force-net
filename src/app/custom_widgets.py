@@ -1,190 +1,296 @@
 import math
-from utils.config import Constants as const
+from enum import Enum
 from pathlib import Path
-from entities.vector2d import Point2D
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QPixmap, QPainterPath
+from typing import Optional, Any, Callable
+from PyQt6.QtCore import Qt, pyqtSignal, QPointF
+from PyQt6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QPainterPath
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
                              QSizePolicy, QGroupBox, QPushButton, QListWidget,
                              QListWidgetItem, QFileDialog, QTabWidget,
                              QCheckBox, QSpinBox, QButtonGroup, QRadioButton,
                              QGridLayout, QSlider, QStyleOption, QStyle, QDialog,
-                             QDialogButtonBox, QLineEdit)
+                             QDialogButtonBox, QComboBox, QDoubleSpinBox)
+
+from app.simulation import Simulation
+from entities.frame import Frame
+from entities.person import Person
+from entities.scene import Scene
+from entities.vector2d import Point2D, closest_point_on_line
+from utils.config import Constants as const
+
+class Mode(Enum):
+    """Enum defining available view modes."""
+    GT = "Ground Truth"
+    MODEL_A = "Model A"
+    MODEL_B = "Model B"
+    NONE = "None"
 
 class SimulationCanvas(QWidget):
-    def __init__(self, sim_a, sim_b):
-        super().__init__()
+    """
+    Custom QWidget responsible for rendering the simulation. Handles active and overlay layers, draws scene obstacles,
+    agents and their attributes, such as velocity and trajectories.
+    """
+
+    def __init__(self, sim_a: Simulation, sim_b: Simulation, parent = None):
+        super().__init__(parent)
         self.sim_a = sim_a
         self.sim_b = sim_b
-        self.active_mode = "Ground Truth" # Options: "Ground Truth", "Model A", "Model B"
-        self.overlay_mode = "None"  # Options: None, "Ground Truth", "Model A", "Model B"
+
+        # state tracking for active/overlay layers
+        self.active_mode = Mode.GT
+        self.overlay_mode = Mode.NONE
         self.get_active_frame = sim_a.get_gt_frame
         self.get_overlay_frame = lambda x: None
         self.active_color, self.overlay_color = const.GT_COLOR, None
+
+        # variables for scaling world coordinates to screen pixels
         self.scale_factor = 1.0
-        self.offset_x = 0
-        self.offset_y = 0
-        self.min_x = 0
-        self.min_y = 0
+        self.offset_x, self.offset_y = 0, 0
+        self.min_x, self.min_y = 0, 0
+
+        # playback and visualization options
         self.current_frame_idx = 0
-        self.filter_pid = -1  # -1 = Show all
+        self.filter_pid = -1  # -1 = show all pedestrians
         self.show_ids = False
         self.show_vectors = True
-        self.background_cache = None
 
-    def set_active(self, active):
-        self.active_mode = active
-        if active == "Ground Truth":
-            self.get_active_frame = self.sim_a.get_gt_frame
-            self.active_color = const.GT_COLOR
-        elif active == "Model A":
-            self.get_active_frame = self.sim_a.get_pred_frame
-            self.active_color = const.MODEL_A_COLOR
-        elif active == "Model B":
-            self.get_active_frame = self.sim_b.get_pred_frame
-            self.active_color = const.MODEL_B_COLOR
+    def set_active(self, mode: Mode):
+        """Sets the active layer by assigning active frame getter and active color, synchronizes overlay."""
+        self.active_mode = mode
 
-        if self.active_mode == self.overlay_mode:
+        match mode:
+            case Mode.GT:
+                self.get_active_frame, self.active_color = self.sim_a.get_gt_frame, const.GT_COLOR
+            case Mode.MODEL_A:
+                self.get_active_frame, self.active_color = self.sim_a.get_pred_frame, const.MODEL_A_COLOR
+            case Mode.MODEL_B:
+                self.get_active_frame, self.active_color = self.sim_b.get_pred_frame, const.MODEL_B_COLOR
+            case Mode.NONE:
+                self.get_active_frame, self.active_color = lambda x: None, None
+
+        self.sync_overlay()
+
+    def set_overlay(self, mode: Mode):
+        """Sets the overlay layer by assigning overlay frame getter and overlay color."""
+        self.overlay_mode = mode
+        self.sync_overlay()
+
+    def sync_overlay(self):
+        """If overlay mode equals active mode, draw only active frame."""
+        if self.active_mode == self.overlay_mode or self.overlay_mode == Mode.NONE:
             self.get_overlay_frame = lambda x: None
             self.overlay_color = None
-        else:
-            self.set_overlay(self.overlay_mode)
+            return
 
-    def set_overlay(self, overlay):
-        self.overlay_mode = overlay
-        if overlay == "Ground Truth":
-            self.get_overlay_frame = self.sim_a.get_gt_frame
-            self.overlay_color = const.GT_COLOR
-        elif overlay == "Model A":
-            self.get_overlay_frame = self.sim_a.get_pred_frame
-            self.overlay_color = const.MODEL_A_COLOR
-        elif overlay == "Model B":
-            self.get_overlay_frame = self.sim_b.get_pred_frame
-            self.overlay_color = const.MODEL_B_COLOR
+        match self.overlay_mode:
+            case Mode.GT:
+                self.get_overlay_frame, self.overlay_color = self.sim_a.get_gt_frame, const.GT_COLOR
+            case Mode.MODEL_A:
+                self.get_overlay_frame, self.overlay_color = self.sim_a.get_pred_frame, const.MODEL_A_COLOR
+            case Mode.MODEL_B:
+                self.get_overlay_frame, self.overlay_color = self.sim_b.get_pred_frame, const.MODEL_B_COLOR
+            case Mode.NONE:
+                self.get_overlay_frame, self.overlay_color = lambda x: None, None
 
-        if self.active_mode == self.overlay_mode or overlay == "None":
-            self.get_overlay_frame = lambda x: None
-            self.overlay_color = None
 
-    def update_background_cache(self):
-        """Draws static elements (obstacles) once to a Pixmap."""
-        self.background_cache = QPixmap(self.size())
-
-        qp = QPainter(self.background_cache)
-        qp.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        qp.fillRect(self.rect(), QColor("#228B22"))
-
-        if self.sim_a.gt_scene:
-            first_frame = next(iter(self.sim_a.gt_scene.frames.values()))
-            self.draw_obstacles(qp, first_frame)
-        qp.end()
-
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: Any):
         if self.sim_a.gt_scene:
             self.fit_scene(self.sim_a.gt_scene)
-            self.update_background_cache()
         super().resizeEvent(event)
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: Any):
+        """Main rendering loop."""
         qp = QPainter(self)
         qp.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        if self.background_cache:
-            qp.drawPixmap(0, 0, self.background_cache)
-        else:
-            qp.fillRect(self.rect(), QColor("#228B22"))
-            self.update_background_cache()
+        qp.fillRect(self.rect(), QColor("#228B22"))
 
         active_frame = self.get_active_frame(self.current_frame_idx)
         overlay_frame = self.get_overlay_frame(self.current_frame_idx)
 
-        # Draw Agents
+        # draw overlay layer
         if overlay_frame:
-            for pid, person in overlay_frame.persons.items():
-                is_target = self.filter_pid != -1 and self.filter_pid == pid
-                alpha = 255 if is_target else 100
-                self.draw_person(qp, person, QColor(*self.overlay_color, alpha), is_ghost=True, is_target=is_target)
-                if is_target:
-                    self.draw_trajectory(qp, pid, self.get_overlay_frame, QColor(*self.overlay_color, 200))
+            if not active_frame:
+                self.draw_obstacles(qp, overlay_frame)
+            self.draw_layer(qp, overlay_frame, self.get_overlay_frame, self.overlay_color, is_overlay=True)
 
+        # draw active layer
         if active_frame:
-            for pid, person in active_frame.persons.items():
-                is_ghost = self.filter_pid != -1 and self.filter_pid != pid
-                alpha = 100 if is_ghost else 255
-                self.draw_person(qp, person, QColor(*self.active_color, alpha), is_ghost=is_ghost)
-                if not is_ghost:
-                    if self.filter_pid != -1:
-                        self.draw_trajectory(qp, pid, self.get_active_frame, QColor(*self.active_color, 200))
-                    self.draw_obstacles(qp, active_frame)
+            self.draw_obstacles(qp, active_frame)
+            # check if vision cone representation or obstacle truncation is used
+            is_vision_cone = False
+            if self.active_mode == Mode.MODEL_A and hasattr(self.sim_a.model, 'model'):
+                is_vision_cone = getattr(self.sim_a.model.model, 'static_obs_fts', False)
+            elif self.active_mode == Mode.MODEL_B and hasattr(self.sim_b.model, 'model'):
+                is_vision_cone = getattr(self.sim_b.model.model, 'static_obs_fts', False)
+
+            self.draw_layer(
+                qp, active_frame, self.get_active_frame, self.active_color, is_vision_cone=is_vision_cone
+            )
+
+    def draw_layer(
+        self,
+        qp: QPainter,
+        frame: Frame,
+        frame_getter: Callable,
+        base_color: tuple,
+        is_overlay: bool = False,
+        is_vision_cone: bool = False
+    ):
+        """Draws a specific frame layer (either active or overlay) adhering to active filters, settings and layer."""
+        target_person = frame.persons.get(self.filter_pid) if self.filter_pid != -1 else None
+
+        for pid, person in frame.persons.items():
+            is_target = (self.filter_pid == pid)
+            is_filtered_out = (self.filter_pid != -1 and not is_target)
+
+            is_ghost = is_overlay or is_filtered_out
+
+            # if a pedestrian is filtered and overlay frame is present, draw his clone in overlay frame at full opacity
+            alpha = 100 if (is_ghost and not is_target) else 255
+            color = QColor(*base_color, alpha)
+
+            # pedestrian visibility mask logic
+            fill_body = True
+            if not is_target and target_person and target_person.interaction_mask is not None:
+                fill_body = target_person.interaction_mask.get(pid, True)
+
+            self.draw_person(
+                qp=qp,
+                person=person,
+                color=color,
+                fill_body=fill_body,
+                draw_details=not is_overlay,
+                is_target=is_target,
+                is_vision_cone=is_vision_cone,
+                is_filtered_out=is_filtered_out
+            )
+
+            if is_target or (not is_ghost and not is_overlay and target_person):
+                traj_color = QColor(*base_color, 200)
+                self.draw_trajectory(qp, pid, frame_getter, traj_color)
 
     def draw_arrow(self, qp: QPainter, start: Point2D, end: Point2D, color: QColor):
-        """Draws a vector line with an arrowhead, adapted from video_maker.py"""
+        """Draws a vector line with an arrowhead"""
         qp.setPen(QPen(color, 2))
 
         start_scr = self.world_to_screen(start)
         end_scr = self.world_to_screen(end)
-
         qp.drawLine(int(start_scr.x), int(start_scr.y), int(end_scr.x), int(end_scr.y))
 
         arrow_size = 8  # px
         arrow_angle = math.pi / 6  # 30 degrees
-
         angle = math.atan2(end_scr.y - start_scr.y, end_scr.x - start_scr.x)
 
         x1 = end_scr.x - arrow_size * math.cos(angle + arrow_angle)
         y1 = end_scr.y - arrow_size * math.sin(angle + arrow_angle)
-
         x2 = end_scr.x - arrow_size * math.cos(angle - arrow_angle)
         y2 = end_scr.y - arrow_size * math.sin(angle - arrow_angle)
 
         qp.drawLine(int(end_scr.x), int(end_scr.y), int(x1), int(y1))
         qp.drawLine(int(end_scr.x), int(end_scr.y), int(x2), int(y2))
 
-    def draw_person(self, qp, person, color, is_ghost, is_target=False):
-        pos = self.world_to_screen(person.position)
-        radius = 6
+    def draw_person(
+        self,
+        qp: QPainter,
+        person: Person,
+        color: QColor,
+        fill_body: bool = True,
+        draw_details: bool = True,
+        is_target: bool = False,
+        is_vision_cone: bool = False,
+        is_filtered_out: bool = False,
+    ):
+        """
+        Draws a pedestrian approximated by three circles (only for visualization) and related visualization
+        components based on active filters.
 
-        # Draw Body
-        qp.setPen(Qt.PenStyle.NoPen)
-        qp.setBrush(QBrush(color))
-        qp.drawEllipse(int(pos.x - radius), int(pos.y - radius), radius * 2, radius * 2)
+        Several rules apply:
+            - If the drawn pedestrian is in an overlay frame or a specific pedestrian is filtered, and he is not that
+            pedestrian, lower opacity, do not draw velocity nor acceleration.
+            - If a specific pedestrian is filtered and the drawn pedestrian is not visible to the filtered pedestrian,
+            then only body outline is drawn.
+            - If a specific pedestrian is filtered and the drawn pedestrian is that pedestrian, draw his visibility
+            (i.e., vision cones/truncated obstacles)
+        """
+        # approximate of real-world dimensions (in meters)
+        torso_r = max(2.0, 0.12 * self.scale_factor)
+        shoulder_r = max(1.5, 0.085 * self.scale_factor)
+        shoulder_dist = 0.12
 
-        # Draw Goal
-        if not is_ghost and person.goal:
-            qp.setBrush(Qt.BrushStyle.NoBrush)  # Goals are usually outlines or empty
+        # direction perpendicular to facing direction, if velocity not available, approximate with direction to goal
+        if person.velocity and person.velocity != Point2D(0.0, 0.0):
+            diff = person.velocity
+        else:
+            diff = closest_point_on_line(person.position, person.goal.p1, person.goal.p2) - person.position
+        u = Point2D(-diff.y, diff.x).normalize()
+
+        # calculate shoulder positions
+        left_shoulder_pos = person.position + u * shoulder_dist
+        right_shoulder_pos = person.position - u * shoulder_dist
+
+        pos_screen = self.world_to_screen(person.position)
+        left_screen = self.world_to_screen(left_shoulder_pos)
+        right_screen = self.world_to_screen(right_shoulder_pos)
+
+        # draw three circle approximation
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)
+        path.addEllipse(QPointF(pos_screen.x, pos_screen.y), torso_r, torso_r)
+        path.addEllipse(QPointF(left_screen.x, left_screen.y), shoulder_r, shoulder_r)
+        path.addEllipse(QPointF(right_screen.x, right_screen.y), shoulder_r, shoulder_r)
+
+        if fill_body:
+            qp.setPen(Qt.PenStyle.NoPen)
+            qp.setBrush(QBrush(color))
+            qp.drawPath(path)
+        else:
             qp.setPen(QPen(color, 2))
+            qp.setBrush(Qt.BrushStyle.NoBrush)
+            qp.drawPath(path.simplified())
 
-            # Case A: Point Goal (p1 == p2) -> Draw Rectangle
-            if person.goal.p1 == person.goal.p2:
-                goal_scr = self.world_to_screen(person.goal.p1)
-                r_size = 10
-                qp.drawRect(
-                    int(goal_scr.x - r_size / 2),
-                    int(goal_scr.y - r_size / 2),
-                    r_size, r_size
-                )
-            # Case B: Line Goal (p1 != p2) -> Draw Line
+        # draw goal, id and velocity/acceleration vectors
+        if draw_details:
+            self.draw_person_goal(qp, person, color)
+            self.draw_person_info(qp, person, pos_screen, is_filtered_out)
+
+        # draw visibility (vision cones/truncated obstacles)
+        if is_target and getattr(person, 'ray_points', None) is not None:
+            if is_vision_cone:
+                self.draw_vision_cones(qp, person)
             else:
-                g_start = self.world_to_screen(person.goal.p1)
-                g_end = self.world_to_screen(person.goal.p2)
-                qp.drawLine(int(g_start.x), int(g_start.y), int(g_end.x), int(g_end.y))
+                self.draw_truncated_obstacles(qp, person)
 
-        # Draw ID and Vectors
-        if self.show_ids and color.getRgb()[:3] == self.active_color:  # removing the alpha channel from the tuple
-            qp.setPen(QColor(255, 255, 255, 100 if is_ghost else 255))
+    def draw_person_goal(self, qp: QPainter, person, color: QColor):
+        if not person.goal: return
+        qp.setBrush(Qt.BrushStyle.NoBrush)
+        qp.setPen(QPen(color, 7))
+
+        # if goal is a 2D point, draws a small square, if goal is a line segment, draws a line segment
+        if person.goal.p1 == person.goal.p2:
+            goal_scr = self.world_to_screen(person.goal.p1)
+            r_size = 10
+            qp.drawRect(int(goal_scr.x - r_size / 2), int(goal_scr.y - r_size / 2), r_size, r_size)
+        else:
+            g_start = self.world_to_screen(person.goal.p1)
+            g_end = self.world_to_screen(person.goal.p2)
+            qp.drawLine(int(g_start.x), int(g_start.y), int(g_end.x), int(g_end.y))
+
+    def draw_person_info(self, qp: QPainter, person, pos_screen: Point2D, is_filtered_out: bool):
+        # draw ID
+        if self.show_ids and self.active_color:
+            qp.setPen(QColor(255, 255, 255, 120 if is_filtered_out else 255))
             qp.setFont(QFont("Arial", 8))
-            qp.drawText(int(pos.x + 8), int(pos.y - 8), str(person.id))
+            qp.drawText(int(pos_screen.x + 8), int(pos_screen.y - 8), str(person.id))
 
-        if not is_ghost and self.show_vectors:
+        # draw velocity and acceleration vectors
+        if self.show_vectors and not is_filtered_out:
             if person.velocity:
-                end_pos = person.position + person.velocity
-                self.draw_arrow(qp, person.position, end_pos, QColor(0, 0, 255, 100 if is_target else 255))
+                self.draw_arrow(qp, person.position, person.position + person.velocity, QColor(0, 0, 255))
             if person.acceleration:
-                end_pos = person.position + person.acceleration
-                self.draw_arrow(qp, person.position, end_pos, QColor(255, 0, 0, 100 if is_target else 255))
+                self.draw_arrow(qp, person.position, person.position + person.acceleration, QColor(255, 0, 0))
 
-    def draw_trajectory(self, qp, pid, get_frame, color):
+    def draw_trajectory(self, qp: QPainter, pid: int, get_frame: Callable, color: QColor):
+        """Draws the trajectory of the pedestrian up until the current selected frame."""
         points = []
         for idx in range(self.current_frame_idx):
             frame = get_frame(idx)
@@ -207,114 +313,161 @@ class SimulationCanvas(QWidget):
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         qp.setPen(pen)
         qp.setBrush(Qt.BrushStyle.NoBrush)
-
         qp.drawPath(path)
 
-    def draw_obstacles(self, qp, frame):
-        qp.setPen(QPen(QColor("#666666"), 3))
-        for idx, obs in enumerate(frame.obstacles):
-            if (self.filter_pid != -1 and
-                frame.persons[self.filter_pid].obstacle_mask is not None and
-                frame.persons[self.filter_pid].obstacle_mask[idx]):
-                obs = frame.persons[self.filter_pid].visible_obstacles[idx]
-                p1 = self.world_to_screen(obs.p1)
-                p2 = self.world_to_screen(obs.p2)
-                qp.setPen(QPen(QColor("#FF0000"), 3))
-                qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
-            else:
-                p1 = self.world_to_screen(obs.p1)
-                p2 = self.world_to_screen(obs.p2)
-                qp.setPen(QPen(QColor("#666666"), 3))
-                qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
+    @staticmethod
+    def reconstruct_points(person_position: Point2D, raw_points: list, rotate: float = 0.0) -> list[Point2D]:
+        """Helper to reconstruct points on obstacles from direction and distance information relative to the pedestrian position"""
+        points = []
+        for i in range(0, len(raw_points), 3):
+            dist = raw_points[i]
+            # when using vision cones, -1 is used to indicate an empty cone
+            if dist == -1.0:
+                dist = 100.0
+            direction = Point2D(raw_points[i + 1], raw_points[i + 2])
+            direction = direction.rotate(rotate)
+            point = person_position + direction * dist
+            points.append(point)
 
-    def fit_scene(self, scene):
+        return points
+
+    def draw_truncated_obstacles(self, qp: QPainter, person: Person):
+        points = self.reconstruct_points(person.position, person.ray_points)
+        for i in range(0, len(points), 2):
+            qp.setPen(QPen(QColor("#FF0000"), 5))
+            p1 = self.world_to_screen(points[i])
+            p2 = self.world_to_screen(points[i + 1])
+            qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
+
+    def draw_vision_cones(self, qp: QPainter, person: Person):
+        pos_screen = self.world_to_screen(person.position)
+
+        facing_dir = person.velocity
+        if person.velocity.magnitude() == 0.0:
+            facing_dir = closest_point_on_line(person.position, person.goal.p1, person.goal.p2) - person.position
+        facing_angle = math.atan2(facing_dir.y, facing_dir.x)
+        back_facing_angle = facing_angle + math.pi
+        points = self.reconstruct_points(person.position, person.ray_points, -back_facing_angle)
+
+        # draw separator lines
+        separator_pen = QPen(QColor(0, 0, 255, 40), 1)
+        separator_pen.setStyle(Qt.PenStyle.SolidLine)
+        qp.setPen(separator_pen)
+        n_points = len(points) // 3
+        cone_step = (2.0 * math.pi) / n_points
+        for i in range(n_points):
+            angle = back_facing_angle + (i * cone_step) + (cone_step / 2.0)
+            sep_dir = Point2D(math.cos(angle), math.sin(angle))
+            end_point = person.position + sep_dir * 10.0
+            end_point_screen = self.world_to_screen(end_point)
+            qp.drawLine(int(pos_screen.x), int(pos_screen.y), int(end_point_screen.x), int(end_point_screen.y))
+
+        # draw point in each cone
+        ray_pen = QPen(QColor(255, 0, 0, 40), 1)
+        ray_pen.setStyle(Qt.PenStyle.DashLine)
+        for point in points:
+            point_screen = self.world_to_screen(point)
+            qp.setPen(ray_pen)
+            qp.drawLine(int(pos_screen.x), int(pos_screen.y), int(point_screen.x), int(point_screen.y))
+            qp.setPen(Qt.PenStyle.NoPen)
+            qp.setBrush(QBrush(QColor(255, 0, 0)))
+            qp.drawEllipse(QPointF(point_screen.x, point_screen.y), 3.0, 3.0)
+
+    def draw_obstacles(self, qp: QPainter, frame: Frame):
+        for i, obs in enumerate(frame.obstacles):
+            qp.setPen(QPen(QColor("#666666"), 5))
+            p1 = self.world_to_screen(obs.p1)
+            p2 = self.world_to_screen(obs.p2)
+            qp.drawLine(int(p1.x), int(p1.y), int(p2.x), int(p2.y))
+
+    def fit_scene(self, scene: Scene):
         """Calculates scale and offsets to center the scene in the window."""
         if not scene: return
-
         bbox_min, bbox_max = scene.bounding_box
-        scene_width = bbox_max.x - bbox_min.x
-        scene_height = bbox_max.y - bbox_min.y
-        if scene_width == 0 or scene_height == 0: return
+        scene_w, scene_h = bbox_max.x - bbox_min.x, bbox_max.y - bbox_min.y
+        if scene_w == 0 or scene_h == 0: return
 
-        self.min_x = bbox_min.x
-        self.min_y = bbox_min.y
+        self.min_x, self.min_y = bbox_min.x, bbox_min.y
 
-        # Calculate Scale (fit within the widget, with some padding)
-        padding = 40
-        available_w = self.width() - padding
-        available_h = self.height() - padding
-
-        scale_w = available_w / scene_width
-        scale_h = available_h / scene_height
-
+        padding = 50
+        scale_w = (self.width() - padding) / scene_w
+        scale_h = (self.height() - padding) / scene_h
         self.scale_factor = min(scale_w, scale_h)
 
-        # Calculate Centering Offsets
-        # This centers the scaled scene within the available space
-        drawn_w = scene_width * self.scale_factor
-        drawn_h = scene_height * self.scale_factor
+        self.offset_x = (self.width() - (scene_w * self.scale_factor)) / 2
+        self.offset_y = (self.height() - (scene_h * self.scale_factor)) / 2
 
-        self.offset_x = (self.width() - drawn_w) / 2
-        self.offset_y = (self.height() - drawn_h) / 2
-
-        self.update_background_cache()
-
-    def world_to_screen(self, p):
+    def world_to_screen(self, p: Point2D) -> Point2D:
         sx = (p.x - self.min_x) * self.scale_factor + self.offset_x
         sy = self.height() - ((p.y - self.min_y) * self.scale_factor + self.offset_y)   # setting origin at bottom left
         return Point2D(sx, sy)
 
 class RadioButtonGroup(QGroupBox):
-    selection_changed = pyqtSignal(str)
+    """
+    Custom radio button group, contains a default option and allows for enabling/disabling buttons within the group
+    while handling the toggling logic. Emits the object key (e.g., enum member) directly when selected.
+    """
 
-    def __init__(self, title, options, default_option=None):
-        super().__init__(title)
+    selection_changed = pyqtSignal(object)
+
+    def __init__(self, title: str, options: dict[Any, str], default_option: Optional[Any] = None, parent = None):
+        super().__init__(title, parent)
         self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(5, 5, 5, 5)
+
         self.group = QButtonGroup(self)
         self.buttons = {}
+        self.default_option = default_option
+        self.key_map = {}
 
-        for label in options:
+        for key, label in options.items():
             radiobutton = QRadioButton(label)
             self.layout.addWidget(radiobutton)
             self.group.addButton(radiobutton)
-            self.buttons[label] = radiobutton
+            self.buttons[key] = radiobutton
+            self.key_map[radiobutton] = key
 
-        self.group.buttonToggled.connect(self._on_button_toggled)
+        self.group.buttonToggled.connect(self.on_button_toggled)
 
-        self.default_option = default_option
         if default_option and default_option in self.buttons:
             self.buttons[default_option].setChecked(True)
 
-    def _on_button_toggled(self, button, checked):
+    def on_button_toggled(self, button: QRadioButton, checked: bool):
         if checked:
-            self.selection_changed.emit(button.text())
+            # emit the exact text mapping based on button checked
+            self.selection_changed.emit(self.key_map[button])
 
-    def set_enabled(self, labels, enabled):
-        if type(labels) is not list:
-            labels = [labels]
-        for label in labels:
-            if label in self.buttons:
-                self.buttons[label].setEnabled(enabled)
-                if self.buttons[label].isChecked() and self.default_option:
-                    self.set_checked(self.default_option)
+    def set_enabled(self, keys: list[Any] | Any, enabled: bool):
+        if type(keys) is not list:
+            keys = [keys]
+        for key in keys:
+            if key in self.buttons:
+                self.buttons[key].setEnabled(enabled)
+                # reset to default option
+                if self.buttons[key].isChecked() and self.default_option:
+                    self.buttons[self.default_option].setChecked(True)
 
-    def set_checked(self, label):
-        if label in self.buttons:
-            self.buttons[label].setChecked(True)
-
-    def get_checked(self):
-        button = self.group.checkedButton()
-        return button.text() if button else None
+    def get_checked(self) -> Optional[Any]:
+        for key, button in self.buttons.items():
+            if button.isChecked():
+                return key
+        return None
 
     def reset_to_default(self):
-        for label, button in self.buttons.items():
-            if self.default_option is None or label != self.default_option:
-                self.set_enabled(label, False)
+        for key, button in self.buttons.items():
+            if self.default_option is None or key != self.default_option:
+                button.setEnabled(False)
         if self.default_option:
-            self.set_checked(self.default_option)
+            self.buttons[self.default_option].setChecked(True)
+            self.buttons[self.default_option].setEnabled(True)
 
 class FileBrowser(QGroupBox):
-    file_selected = pyqtSignal(Path)  # Emitted on double click
+    """
+    Generic file browser widget that renders a scrollable list of files matching a pattern within a directory.
+    Emits the selected file path when a user double-clicks an item.
+    """
+    file_selected = pyqtSignal(Path)
+    # CSS for a custom scrollbar
     scrollbar_style = """
             QScrollBar:vertical { border: none; background: #f0f0f0; width: 8px; margin: 0px; }
             QScrollBar::handle:vertical { background: #cdcdcd; min-height: 20px; border-radius: 4px; }
@@ -324,8 +477,8 @@ class FileBrowser(QGroupBox):
             QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
             """
 
-    def __init__(self, title, initial_dir=Path("."), file_pattern="*"):
-        super().__init__(title)
+    def __init__(self, title: str, initial_dir: Path = Path("."), file_pattern: str = "*", parent = None):
+        super().__init__(title, parent)
         self.current_dir = initial_dir
         self.file_pattern = file_pattern
         self.cached_path = None
@@ -354,8 +507,8 @@ class FileBrowser(QGroupBox):
 
         self.refresh_list()
 
-    def set_list_height(self, height):
-        self.list_widget.setFixedHeight(height)
+    def set_list_height(self, height: int):
+        self.list_widget.setMinimumHeight(height)
 
     def change_directory(self):
         directory = QFileDialog.getExistingDirectory(self, "Select Directory", str(self.current_dir))
@@ -371,7 +524,7 @@ class FileBrowser(QGroupBox):
 
         self.lbl_dir.setText(f"Dir: {self.current_dir.name}")
         for file_path in sorted(self.current_dir.rglob(self.file_pattern)):
-            # Show relative path for cleaner display
+            # store the full path, but show only the relative path
             display_name = str(file_path.relative_to(self.current_dir))
             item = QListWidgetItem(display_name)
             item.setData(Qt.ItemDataRole.UserRole, str(file_path))
@@ -380,83 +533,121 @@ class FileBrowser(QGroupBox):
         if self.cached_path:
             self.highlight_item(self.cached_path)
 
-    def highlight_item(self, path):
+    def highlight_item(self, path: Path):
         self.cached_path = path
         for i in range(self.list_widget.count()):
             item = self.list_widget.item(i)
             if str(item.data(Qt.ItemDataRole.UserRole)) == str(path):
-                item.setBackground(QColor("#d0f0c0"))  # Green
+                item.setBackground(QColor("#d0f0c0"))
                 item.setForeground(QColor("black"))
             else:
                 item.setBackground(QBrush())
                 item.setForeground(QBrush())
         self.list_widget.clearSelection()
 
-    def on_item_double_clicked(self, item):
+    def clear_highlight(self):
+        self.cached_path = None
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            item.setBackground(QBrush())
+            item.setForeground(QBrush())
+        self.list_widget.clearSelection()
+
+    def on_item_double_clicked(self, item: QListWidgetItem):
         path_str = item.data(Qt.ItemDataRole.UserRole)
         self.file_selected.emit(Path(path_str))
 
 class SceneSelectionList(FileBrowser):
-    def __init__(self, initial_dir):
-        super().__init__("Scene Selection", initial_dir=Path("./data/datasets"), file_pattern="*.txt")
+    """Specific FileBrowser implementation configured to look for .txt scene trajectory data."""
+    def __init__(self, initial_dir: Path, parent = None):
+        super().__init__("Scene Selection", initial_dir=initial_dir, file_pattern="*.txt", parent = parent)
         self.set_list_height(120)
 
 class ModelSelectionTab(FileBrowser):
+    """Specific FileBrowser implementation configured to look for PyTorch (.pth) model files."""
     model_selected = pyqtSignal(Path)
+    unload_requested = pyqtSignal()
 
-    def __init__(self, initial_dir):
-        super().__init__("", initial_dir, file_pattern="*.pth")
+    def __init__(self, initial_dir: Path, parent = None):
+        super().__init__("", initial_dir, file_pattern="*.pth", parent=parent)
         self.set_list_height(100)
 
-        self.model_type = QLabel("Model Type: fusion_net")
-        self.layout.addWidget(self.model_type)
+        self.model_type = QLabel("Model Type: N/A")
+        self.btn_unload = QPushButton("Unload")
+        self.btn_unload.clicked.connect(self.unload_requested)
 
-    def on_item_double_clicked(self, item):
+        info_layout = QHBoxLayout()
+        info_layout.addWidget(self.model_type)
+        info_layout.addStretch()
+        info_layout.addWidget(self.btn_unload)
+        self.layout.addLayout(info_layout)
+
+    def on_item_double_clicked(self, item: QListWidgetItem):
         path_str = item.data(Qt.ItemDataRole.UserRole)
         self.model_selected.emit(Path(path_str))
 
 class ModelSelectionGroup(QGroupBox):
-    model_load_requested = pyqtSignal(str, Path)
+    """
+    Wrapper GroupBox containing two ModelSelectionTabs (for Model A and Model B).
+    Emits the filepath and the id of the selected model.
+    """
+    model_load_requested = pyqtSignal(object, Path)
+    model_unload_requested = pyqtSignal(object)
 
-    def __init__(self, title="Model Selection", initial_dir=Path("./logs")):
-        super().__init__(title)
+    def __init__(self, title: str = "Model Selection", initial_dir: Path = Path("./logs"), parent = None):
+        super().__init__(title, parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
         self.tabs = QTabWidget()
         self.tab_a = ModelSelectionTab(initial_dir)
         self.tab_b = ModelSelectionTab(initial_dir)
-        self.tabs.addTab(self.tab_a, "Model A")
-        self.tabs.addTab(self.tab_b, "Model B")
+        self.tabs.addTab(self.tab_a, Mode.MODEL_A.value)
+        self.tabs.addTab(self.tab_b, Mode.MODEL_B.value)
         layout.addWidget(self.tabs)
 
-        self.tab_a.model_selected.connect(lambda p: self.model_load_requested.emit("A", p))
-        self.tab_b.model_selected.connect(lambda p: self.model_load_requested.emit("B", p))
+        self.tab_a.model_selected.connect(lambda p: self.model_load_requested.emit(Mode.MODEL_A, p))
+        self.tab_b.model_selected.connect(lambda p: self.model_load_requested.emit(Mode.MODEL_B, p))
 
-    def highlight_item(self, tab_id, path):
-        (self.tab_a if tab_id == "A" else self.tab_b).highlight_item(path)
+        self.tab_a.unload_requested.connect(lambda: self.model_unload_requested.emit(Mode.MODEL_A))
+        self.tab_b.unload_requested.connect(lambda: self.model_unload_requested.emit(Mode.MODEL_B))
 
-    def set_model_type(self, tab_id, model_type):
-        (self.tab_a.model_type if tab_id == "A" else self.tab_b.model_type).setText(f"Model Type: {model_type}")
+    def highlight_item(self, tab_id: Mode, path: Path):
+        (self.tab_a if tab_id == Mode.MODEL_A else self.tab_b).highlight_item(path)
+
+    def clear_highlight(self, tab_id: Mode):
+        tab = (self.tab_a if tab_id == Mode.MODEL_A else self.tab_b)
+        tab.clear_highlight()
+        tab.model_type.setText("Model Type: N/A")
+
+    def set_model_type(self, tab_id: Mode, model_type: str):
+        (self.tab_a.model_type if tab_id == Mode.MODEL_A else self.tab_b.model_type).setText(f"Model Type: {model_type}")
 
 class VizOptions(QWidget):
+    """Widget panel containing checkboxes and inputs for toggling visualization options (IDs, vectors, PID filtering)."""
     options_changed = pyqtSignal()
     filter_changed = pyqtSignal(int)
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent = None):
+        super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+
         self.chk_ids = QCheckBox("Show IDs")
         self.chk_vecs = QCheckBox("Show Vectors")
         self.chk_vecs.setChecked(True)
+
         self.spin_filter = QSpinBox()
         self.spin_filter.setPrefix("Filter ID: ")
         self.spin_filter.setMinimum(-1)
         self.spin_filter.setMaximum(9999)
         self.spin_filter.setValue(-1)
-        layout.addWidget(self.chk_ids)
-        layout.addWidget(self.chk_vecs)
+
+        chk_layout = QHBoxLayout()
+        chk_layout.addWidget(self.chk_ids)
+        chk_layout.addWidget(self.chk_vecs)
+        chk_layout.addStretch()
+        layout.addLayout(chk_layout)
         layout.addWidget(self.spin_filter)
 
         self.chk_ids.stateChanged.connect(self.options_changed)
@@ -478,10 +669,11 @@ class VizOptions(QWidget):
         self.spin_filter.setValue(-1)
 
 class LoadingOverlay(QWidget):
-    """A semi-transparent overlay with a loading message."""
+    """A semi-transparent overlay widget designed to block UI interaction and display a loading message."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent = None):
         super().__init__(parent)
+        # WA_StyledBackground ensures the widget respects the CSS color of the background
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setStyleSheet("background-color: rgba(0, 0, 0, 120);")
@@ -493,26 +685,27 @@ class LoadingOverlay(QWidget):
         layout.addWidget(self.label)
         self.hide()
 
-    def show_loading(self, text="Loading..."):
+    def show_loading(self, text: str = "Loading..."):
         self.label.setText(text)
         self.show()
-        self.raise_()  # Bring to front
+        self.raise_()  # bring to front in z-order
         self.repaint()
-        QApplication.processEvents()  # Force UI update
+        QApplication.processEvents()  # force UI update immediately
 
     def hide_loading(self):
         self.hide()
 
 class OverlayContainer(QWidget):
-    def __init__(self, content_widget):
-        super().__init__()
+    """Wrapper widget that sets the content widget over a target content widget (used for LoadingOverlay)."""
+    def __init__(self, content_widget: QWidget, parent = None):
+        super().__init__(parent)
         self.content = content_widget
         self.content.setParent(self)
 
         self.overlay = LoadingOverlay(self)
         self.overlay.raise_()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: Any):
         self.content.setGeometry(self.rect())
         self.overlay.setGeometry(self.rect())
         super().resizeEvent(event)
@@ -524,23 +717,26 @@ class OverlayContainer(QWidget):
         return self.content.minimumSizeHint()
 
 class TimelineTick(QWidget):
-    def __init__(self):
-        super().__init__()
+    """Custom graphical widget to draw colored vertical markers corresponding to each simulation/GT scene length."""
+    def __init__(self, parent = None):
+        super().__init__(parent)
         self.ticks = []
 
-    def set_ticks(self, ticks):
+    def set_ticks(self, ticks: list):
         self.ticks = ticks
         self.update()
 
-    def paintEvent(self, event):
+    def paintEvent(self, event: Any):
         opt = QStyleOption()
         opt.initFrom(self)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_Widget, opt, p, self)
 
+        self.style().drawPrimitive(QStyle.PrimitiveElement.PE_Widget, opt, p, self)
         handle_width = 14
         avail_width = self.width() - handle_width
+
+        # draw each vertical tick based on its ratio along the slider
         for ratio, color in self.ticks:
             x = int(ratio * avail_width) + handle_width//2
             pen = QPen(color, 4)
@@ -549,17 +745,19 @@ class TimelineTick(QWidget):
             p.drawLine(x, 3, x, self.height() - 3)
 
 class Timeline(QWidget):
+    """Playback controls and scrubbing slider."""
     seek_requested = pyqtSignal(int)
     play_toggled = pyqtSignal()
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent = None):
+        super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(5, 5, 5, 5)
 
         self.btn_play = QPushButton("Play")
         self.btn_play.clicked.connect(self.play_toggled.emit)
 
+        # stack container layers the slider on top of the colored ticks
         self.stack_container = QWidget()
         self.stack_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.stack_layout = QGridLayout(self.stack_container)
@@ -608,19 +806,19 @@ class Timeline(QWidget):
         layout.addWidget(self.stack_container, 1)  # Expand
         layout.addWidget(self.lbl_frame)
 
-    def on_slider_change(self, val):
+    def on_slider_change(self, val: int):
         self.seek_requested.emit(val)
         self.update_label()
 
-    def set_max(self, max_val):
+    def set_max(self, max_val: int):
         self.slider.setMaximum(max_val)
         self.update_label()
 
-    def set_value(self, val):
+    def set_value(self, val: int):
         self.slider.setValue(val)
         self.update_label()
 
-    def update_ticks(self, gt_len, sim_a_len, sim_b_len):
+    def update_ticks(self, gt_len: int, sim_a_len: int, sim_b_len: int):
         ticks = []
         slider_max = self.slider.maximum()
         if slider_max <= 0:
@@ -639,7 +837,7 @@ class Timeline(QWidget):
     def update_label(self):
         self.lbl_frame.setText(f"Frame: {self.slider.value()} / {self.slider.maximum()}")
 
-    def set_playing_state(self, is_playing):
+    def set_playing_state(self, is_playing: bool):
         self.btn_play.setText("Pause" if is_playing else "Play")
 
     def value(self):
@@ -648,48 +846,195 @@ class Timeline(QWidget):
     def maximum(self):
         return self.slider.maximum()
 
-class SceneLoadDialog(QDialog):
-    def __init__(self, scene_name, reload, parent=None):
+
+class SaveSimulationDialog(QDialog):
+    """Pop-up dialog allowing the user to select which simulation model to save and in what format."""
+    def __init__(self, disabled_buttons: list[Mode], parent = None):
         super().__init__(parent)
-        msg = "Reload" if reload else "Load"
-        self.setWindowTitle(f"{msg} Scene")
+        self.setWindowTitle("Save Simulation")
 
         layout = QVBoxLayout(self)
         layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetFixedSize)
         layout.setContentsMargins(5, 5, 5, 5)
 
-        lbl = QLabel(f"{msg} scene: {scene_name}?")
+        self.simulation_buttons = RadioButtonGroup("Save trajectories predicted by:", {
+            Mode.MODEL_A: Mode.MODEL_A.value, Mode.MODEL_B: Mode.MODEL_B.value
+        }, Mode.MODEL_A)
+        self.simulation_buttons.set_enabled(disabled_buttons, False)
+        layout.addWidget(self.simulation_buttons)
+        layout.addSpacing(10)
+
+        self.format_buttons = RadioButtonGroup("Save as:", {
+            "json": ".json (allows to load a scene with obstacles and predicted velocities, accelerations, etc.)",
+            "txt": ".txt (saves raw trajectories)"
+        }, "json")
+        layout.addWidget(self.format_buttons)
+
+        layout.addSpacing(10)
+        self.dialog_buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.dialog_buttons.accepted.connect(self.accept)
+        self.dialog_buttons.rejected.connect(self.reject)
+        layout.addWidget(self.dialog_buttons)
+
+    def get_values(self) -> tuple[Mode, str]:
+        return self.simulation_buttons.get_checked(), self.format_buttons.get_checked()
+
+class ModelLoadDialog(QDialog):
+    """Pop-up dialog for confirming the loading of a new model and selecting the model (DirectForceNet or FusionForceNet)."""
+    def __init__(self, tab_id: Mode, file_path: Path, loading_failed: bool, parent = None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Load Model")
+
+        layout = QVBoxLayout(self)
+        layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetFixedSize)
+        layout.setContentsMargins(5, 5, 5, 5)
+
+        if loading_failed:
+            lbl_fail = QLabel("Loading failed, please try again.")
+            lbl_fail.setStyleSheet("font-weight: bold; color: red")
+            layout.addWidget(lbl_fail)
+
+        lbl = QLabel(f"Load {tab_id.value}: {file_path.name}?")
         lbl.setStyleSheet("font-weight: bold; margin-bottom: 5px;")
         layout.addWidget(lbl)
 
-        rot_layout = QHBoxLayout()
-        rot_layout.addWidget(QLabel("Rotation (degrees):"))
-        self.rotation = QLineEdit()
-        self.rotation.setText("0.0")
-        self.rotation.setPlaceholderText("e.g., 45")
-        self.rotation.setFixedWidth(80)
-        rot_layout.addWidget(self.rotation)
-        rot_layout.addStretch()
-        layout.addLayout(rot_layout)
-
-        fdm_layout = QHBoxLayout()
-        fdm_layout.addWidget(QLabel("FDM Window Size:"))
-        self.fdm = QSpinBox()
-        self.fdm.setRange(1, 999)
-        self.fdm.setValue(12)
-        fdm_layout.addWidget(self.fdm)
-        fdm_layout.addStretch()
-        layout.addLayout(fdm_layout)
+        type_layout = QHBoxLayout()
+        type_layout.addWidget(QLabel("Model Type:"))
+        self.model_type = QComboBox()
+        self.model_type.addItems(["fusion_net", "direct_net"])
+        type_layout.addWidget(self.model_type)
+        type_layout.addStretch()
+        layout.addLayout(type_layout)
 
         layout.addSpacing(10)
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        self.dialog_buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.dialog_buttons.accepted.connect(self.accept)
+        self.dialog_buttons.rejected.connect(self.reject)
+        layout.addWidget(self.dialog_buttons)
 
-    def get_values(self):
-        try:
-            rotation = float(self.rotation.text())
-        except ValueError:
-            rotation = 0.0
-        return rotation, self.fdm.value()
+    def get_model_type(self) -> str:
+        return self.model_type.currentText()
+
+class ConfigPanel(QGroupBox):
+    """A settings panel for adjusting global variables such as rotation or FDM window size."""
+    def __init__(self, parent = None):
+        super().__init__("Global Settings", parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+
+        scene_lbl = QLabel("Scene Loading:")
+        scene_lbl.setStyleSheet("font-weight: bold;")
+        layout.addWidget(scene_lbl)
+
+        grid = QGridLayout()
+        grid.addWidget(QLabel("Rotation (degrees):"), 0, 0)
+        self.spin_rotation = QDoubleSpinBox()
+        self.spin_rotation.setRange(-360.0, 360.0)
+        self.spin_rotation.setValue(0.0)
+        grid.addWidget(self.spin_rotation, 0, 1)
+
+        grid.addWidget(QLabel("FDM Win Size:"), 1, 0)
+        self.spin_fdm = QSpinBox()
+        self.spin_fdm.setRange(1, 999)
+        self.spin_fdm.setValue(4)
+        grid.addWidget(self.spin_fdm, 1, 1)
+        layout.addLayout(grid)
+
+        layout.addSpacing(10)
+
+        sim_lbl = QLabel("Simulation:")
+        sim_lbl.setStyleSheet("font-weight: bold;")
+        layout.addWidget(sim_lbl)
+
+        sim_grid = QGridLayout()
+        sim_grid.addWidget(QLabel("Goal Radius (m):"), 0, 0)
+        self.spin_goal_radius = QDoubleSpinBox()
+        self.spin_goal_radius.setRange(0.1, 10.0)
+        self.spin_goal_radius.setSingleStep(0.1)
+        self.spin_goal_radius.setValue(1.0)
+        sim_grid.addWidget(self.spin_goal_radius, 0, 1)
+        layout.addLayout(sim_grid)
+
+        self.chk_visibility = QCheckBox("Compute Visibility")
+        self.chk_visibility.setChecked(True)
+        layout.addWidget(self.chk_visibility)
+
+        layout.addStretch()
+
+    @property
+    def rotation(self) -> float: return self.spin_rotation.value()
+
+    @property
+    def fdm_win_size(self) -> int: return self.spin_fdm.value()
+
+    @property
+    def goal_radius(self) -> float: return self.spin_goal_radius.value()
+
+    @property
+    def compute_visibility(self) -> bool: return self.chk_visibility.isChecked()
+
+
+class SimulationControlPanel(QWidget):
+    """Simulation run/save controls and metric readouts."""
+
+    simulate_clicked = pyqtSignal()
+    save_clicked = pyqtSignal()
+
+    def __init__(self, parent = None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)  # Flush with parent layout
+
+        sim_controls = QHBoxLayout()
+        self.btn_simulate = QPushButton("Run Simulation")
+        self.btn_save = QPushButton("Save Simulation")
+        self.btn_save.setEnabled(False)
+
+        sim_controls.addWidget(self.btn_simulate)
+        sim_controls.addWidget(self.btn_save)
+        layout.addLayout(sim_controls)
+
+        self.btn_simulate.clicked.connect(self.simulate_clicked.emit)
+        self.btn_save.clicked.connect(self.save_clicked.emit)
+
+        self.lbl_cached_traj = QLabel("No cached trajectories.")
+        self.lbl_cached_traj.setStyleSheet("color: red")
+        layout.addWidget(self.lbl_cached_traj)
+
+        layout.addSpacing(10)
+
+        self.lbl_metrics_a = QLabel("ADE: - | FDE: -")
+        self.lbl_metrics_b = QLabel("ADE: - | FDE: -")
+        self.lbl_metrics_a.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{const.MODEL_A_COLOR};")
+        self.lbl_metrics_b.setStyleSheet(f"font-weight: bold; font-size: 14px; color: rgb{const.MODEL_B_COLOR};")
+
+        metrics_layout = QHBoxLayout()
+        metrics_layout.addWidget(self.lbl_metrics_a)
+        metrics_layout.addWidget(self.lbl_metrics_b)
+        layout.addLayout(metrics_layout)
+
+    def update_metrics(self, model_id: Mode, ade: Optional[float], fde: Optional[float]):
+        fmt = lambda metric: "-" if metric is None else f"{metric:.2f}"
+        text = f"ADE: {fmt(ade)} | FDE: {fmt(fde)}"
+
+        if model_id == Mode.MODEL_A:
+            self.lbl_metrics_a.setText(text)
+        else:
+            self.lbl_metrics_b.setText(text)
+
+    def set_simulation_state(self, is_simulating: bool, has_cache: bool = False):
+        if is_simulating:
+            self.lbl_cached_traj.setText("Caching trajectories...")
+            self.lbl_cached_traj.setStyleSheet("color: orange")
+            self.btn_save.setEnabled(False)
+            self.btn_simulate.setText("Simulating... (Click to Stop)")
+        elif has_cache:
+            self.lbl_cached_traj.setText("Trajectories cached")
+            self.lbl_cached_traj.setStyleSheet("color: green")
+            self.btn_save.setEnabled(True)
+            self.btn_simulate.setText("Run Simulation")
+        else:
+            self.lbl_cached_traj.setText("No cached trajectories.")
+            self.lbl_cached_traj.setStyleSheet("color: red")
+            self.btn_save.setEnabled(False)
+            self.btn_simulate.setText("Run Simulation")
