@@ -18,9 +18,13 @@ dependencies:
   - pyqt6
   - matplotlib
   - pandas
+  - notebook
   - imageio
+  - imageio-ffmpeg
   - tqdm
   - shapely
   - pip
   - pip:
       - opencv-python
+      - pygame
+      - -e .
