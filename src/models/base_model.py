@@ -81,19 +81,33 @@ class BaseModel(TrainableModule, ABC):
     ) -> torch.Tensor:
         pass
 
-    def forward(self, batched_frames: BatchedFrames) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        pred_next_pos_all_steps = []
-        if self.collision_penalty:
-            agent_dists_all_steps = []
-            obstacle_dists_all_steps = []
-            obstacle_masks_all_steps = []
+    def forward(self, batched_frames: BatchedFrames) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Forward pass through the model. Mainly intended for training purposes
 
-        for step in range(batched_frames.steps_count):
+        Args:
+            batched_frames: BatchedFrames object
+        Returns:
+            The predicted positions over the number of steps determined by the prediction horizon. If collision penalty
+            is active, returns the agent distances and obstacle signed distances.
+        """
+        pred_next_pos_all_steps = []
+        agent_dists_all_steps = []
+        obstacle_dists_all_steps = []
+
+        # when collision penalty is active, loop for another step to recover the last distances
+        for step in range(batched_frames.steps_count + self.collision_penalty):
             with torch.autocast(device_type=self.device.type, enabled=False):
                 if self.collision_penalty and step > 0:
-                    features, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
+                    features, collision_feats = batched_frames.compute_all_features(
+                        n_points=self.obs_resolution,
+                        return_distances=True
+                    )
+                    agent_dists, obstacle_dists = collision_feats
+                    agent_dists_all_steps.append(agent_dists)
+                    obstacle_dists_all_steps.append(obstacle_dists)
+                    if step == batched_frames.steps_count: break
                 else:
-                    features = batched_frames.compute_all_features()
+                    features = batched_frames.compute_all_features(n_points=self.obs_resolution)
 
             pred_accs = self.forward_single(*features)
             pred_accs = pred_accs[0] if isinstance(pred_accs, tuple) else pred_accs  # Handle models that return (total, components)
@@ -104,25 +118,13 @@ class BaseModel(TrainableModule, ABC):
                 pred_accs=pred_accs
             )
             pred_next_pos_all_steps.append(new_pos)
-
-            if step != batched_frames.steps_count - 1:  # not last step
-                batched_frames.update(new_pos, new_vel)
-
-            if self.collision_penalty and step > 0:
-                agent_dists_all_steps.append(agent_dists)
-                obstacle_dists_all_steps.append(obstacle_dists)
-                obstacle_masks_all_steps.append(features[2][1])
+            batched_frames.update(new_pos, new_vel)
 
         if self.collision_penalty:
-            features, agent_dists, obstacle_dists = batched_frames.compute_all_features(return_distances=True)
-            agent_dists_all_steps.append(agent_dists)
-            obstacle_dists_all_steps.append(obstacle_dists)
-            obstacle_masks_all_steps.append(features[2][1])
             return (
                 torch.stack(pred_next_pos_all_steps, dim=1),
                 torch.stack(agent_dists_all_steps, dim=1),
-                torch.stack(obstacle_dists_all_steps, dim=1),
-                torch.stack(obstacle_masks_all_steps, dim=1)
+                torch.stack(obstacle_dists_all_steps, dim=1)
             )
         return torch.stack(pred_next_pos_all_steps, dim=1)
 

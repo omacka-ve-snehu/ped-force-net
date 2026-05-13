@@ -39,6 +39,7 @@ class Predictor:
         metrics: dict = {},
         num_workers: int = 0,
         prefetch_factor: int = 4,
+        coll_weight: float = 1.0,
         collision_penalty: bool = False,
         agent_coll_thr: float = 0.2,
         obstacle_coll_thr: float = 0.07,
@@ -47,8 +48,19 @@ class Predictor:
         if loss != "mse":
             raise ValueError(f"Loss {loss} not supported")
 
-        train_dataset = TorchSceneDataset(train_data, pred_horizon, augmentation=augmentation, print_progress=print_progress)
-        eval_dataset = TorchSceneDataset(val_data, pred_horizon, print_progress=print_progress)
+        train_dataset = TorchSceneDataset(
+            train_data,
+            pred_horizon,
+            variable_horizon=variable_horizon,
+            min_pred_horizon=min_pred_horizon,
+            augmentation=augmentation,
+            print_progress=print_progress
+        )
+        eval_dataset = TorchSceneDataset(
+            val_data,
+            pred_horizon,
+            print_progress=print_progress
+        )
 
         train_sampler = SceneBatchSampler(
             data_source=train_dataset,
@@ -65,7 +77,6 @@ class Predictor:
             num_workers=num_workers,
             prefetch_factor=None if num_workers == 0 else prefetch_factor,
             pin_memory=True,
-            persistent_workers=True,
             collate_fn=train_dataset.prepare_batch,
             batch_sampler=train_sampler
         )
@@ -78,19 +89,14 @@ class Predictor:
             batch_sampler=eval_sampler
         )
 
-        foreach = True if self.device == "cuda" else False
-        optimizer = torch.optim.Adam(self.model.parameters(), lr=learning_rate, capturable=foreach, foreach=foreach, eps=1e-4)
-        if config.TORCH_COMPILE:
-            torch.compile(optimizer.step)
-
+        optimizer = torch.optim.Adam(self.model.parameters(), lr=learning_rate, eps=1e-4)
         self.model.configure(
             optimizer=optimizer,
             device=self.device,
             logdir=self.logdir_path,
-            loss=CollisionLoss(agent_coll_thr, obstacle_coll_thr) if collision_penalty else MSELoss(),
+            loss=CollisionLoss(agent_coll_thr, obstacle_coll_thr, coll_weight) if collision_penalty else MSELoss(),
             metrics=metrics,
-            collision_penalty=collision_penalty,
-            augmentation=augmentation,
+            collision_penalty=collision_penalty
         )
 
         def save_model_func(self: BaseModel, epoch: int, logs: dict[str, torch.Tensor]) -> None:

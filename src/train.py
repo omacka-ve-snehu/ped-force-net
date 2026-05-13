@@ -9,7 +9,6 @@ import numpy as np
 import utils.config as config
 from data.scene_dataset import SceneDataset
 from data.julich_dataset_loader import JulichDatasetLoader
-from entities.batched_frames import BatchedFrames
 from models.direct_net import DirectNet
 from models.fusion_net import FusionNet
 from models.predictor import Predictor
@@ -45,12 +44,15 @@ parser.add_argument("--data_augmentation", required=False, type=int, default=0,
                     help="Creates random rotation and flips of samples during training, accepts integer values: \
                         0 - no augmentation, 1 - randomly rotates and/or flips original data, 2 = doubles the amount of (augmented) data, etc.")
 parser.add_argument("--torch_compile", action="store_true", help="Use torch.compile to speed up the training.")
-parser.add_argument("--collision_penalty", action="store_true", help="Add collision penalty to training loss during training.")
-parser.add_argument("--agent_coll_threshold", required=False, type=float, default=0.2)
-parser.add_argument("--obstacle_coll_threshold", required=False, type=float, default=0.07)
+parser.add_argument("--collision_penalty", required=False, nargs=2, type=float, default=None, metavar=("agent_coll_thr", "obs_coll_thr"),
+                    help="Add collision penalty to training loss during training. Pass the agent collision threshold and obstacle collision threshold.")
+parser.add_argument("--collision_weight", required=False, type=float, default=1.0, help="Weigh the collision penalty.")
 parser.add_argument("--feature_dropout", required=False, type=float, default=0.0)
 parser.add_argument("--layer_norm", action="store_true")
 parser.add_argument("--logdir", required=False, type=str)
+obs_group = parser.add_mutually_exclusive_group(required=False)
+obs_group.add_argument("--static_obs_fts", required=False, type=int, default=None)
+obs_group.add_argument("--dynamic_obs_fts", required=False, type=int, default=30)
 
 def main(args: argparse.Namespace) -> None:
     if args.threads:
@@ -63,13 +65,9 @@ def main(args: argparse.Namespace) -> None:
         torch.multiprocessing.set_start_method("spawn", force=True)
 
     if args.torch_compile and torch.cuda.get_device_capability() >= (7, 0):
-        config.TORCH_COMPILER = True
+        config.TORCH_COMPILE = True
         torch.set_float32_matmul_precision("high")
-        BatchedFrames.torch_compile()
 
-    if not args.num_workers and args.prefetch_factor:
-        raise ValueError("num_workers have to be specified when prefetch_factor is given.")
-    
     log_args = {
         k: v for k, v in vars(args).items() 
         if k not in ["train_scenes", "val_scenes"]
@@ -118,17 +116,20 @@ def main(args: argparse.Namespace) -> None:
     if args.model_type == 'direct_net' or args.model_type == 'fusion_net':
         individual_features_dim = 5
         interaction_features_dim = 5
-        obstacle_features_dim = 9
+        obstacle_features_dim = args.static_obs_fts * 3 if args.static_obs_fts else 9
+        obs_resolution = args.static_obs_fts if args.static_obs_fts else args.dynamic_obs_fts
         model_class = DirectNet if args.model_type == 'direct_net' else FusionNet
         model = model_class(
-            individual_features_dim,
-            interaction_features_dim,
-            obstacle_features_dim,
-            args.hidden_dims,
-            args.dropout,
-            args.batch_norm,
-            args.feature_dropout,
-            args.layer_norm
+            individual_fts_dim=individual_features_dim,
+            interaction_fts_dim=interaction_features_dim,
+            obstacle_fts_dim=obstacle_features_dim,
+            hidden_dims=args.hidden_dims,
+            dropout=args.dropout,
+            batch_norm=args.batch_norm,
+            feature_dropout=args.feature_dropout,
+            layer_norm=args.layer_norm,
+            static_obs_fts=args.static_obs_fts,
+            obs_resolution=obs_resolution,
         )
     else:
         raise ValueError(f'No such model {args.model_type}')
@@ -150,10 +151,11 @@ def main(args: argparse.Namespace) -> None:
         metrics=metrics,
         num_workers=args.num_workers,
         prefetch_factor=args.prefetch_factor,
-        collision_penalty=args.collision_penalty,
-        agent_coll_thr=args.agent_coll_threshold,
-        obstacle_coll_thr=args.obstacle_coll_threshold,
-        print_progress=not args.redirect_output,
+        coll_weight=args.collision_weight,
+        collision_penalty=args.collision_penalty is not None,
+        agent_coll_thr=args.collision_penalty[0] if args.collision_penalty is not None else 0.0,
+        obstacle_coll_thr=args.collision_penalty[1] if args.collision_penalty is not None else 0.0,
+        print_progress=not args.redirect_output
     )
 
 if __name__ == "__main__":

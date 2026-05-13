@@ -2,7 +2,6 @@
 import os
 import torch
 import torchmetrics
-from entities.batched_frames import BatchedFrames
 
 class TrainableModule(torch.nn.Module):
     """A simple Keras-like module for training with raw PyTorch.
@@ -86,7 +85,7 @@ class TrainableModule(torch.nn.Module):
             data_and_progress = self._tqdm(dataloader, epoch_message, unit="batch", leave=False, disable=verbose != 1)
 
             for step, (xs_tuple, ys) in enumerate(data_and_progress):
-                xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
+                xs = self.batched_frames_cls(*xs_tuple).to(self.device, non_blocking=True)
                 ys = ys.to(self.device, non_blocking=True)
                 if verbose == 1 and step%25 == 0:   # intentional skipping to save CPU to GPU transfers
                     logs = self.train_step(xs, ys, return_logs=True)
@@ -157,7 +156,7 @@ class TrainableModule(torch.nn.Module):
         self.loss_metric.reset()
         self.metrics.reset()
         for xs_tuple, ys in dataloader:
-            xs = BatchedFrames(*xs_tuple).to(self.device, non_blocking=True)
+            xs = self.batched_frames_cls(*xs_tuple).to(self.device, non_blocking=True)
             ys = ys.to(self.device, non_blocking=True)
             logs = self.test_step(xs, ys)
         verbose and print("Evaluation", *[f"{k}={v:#.{0<abs(v)<2e-4 and '3g' or '4f'}}" for k, v in logs.items()])
@@ -191,7 +190,7 @@ class TrainableModule(torch.nn.Module):
         predictions = []
         for batch in dataloader:
             xs_tuple = batch[0] if isinstance(batch, tuple) else batch
-            xs = BatchedFrames(*xs_tuple)
+            xs = self.batched_frames_cls(*xs_tuple)
             if device is not None:
                 xs = xs.to(device, non_blocking=True)
             predictions.extend(self.predict_step(xs, as_numpy=as_numpy))
