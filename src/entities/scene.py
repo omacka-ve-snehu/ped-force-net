@@ -15,7 +15,7 @@ class Scene:
         frames: The sequential timeline (a Frames object).
         bounding_box: A tuple of two Points (Bottom-Left, Top-Right).
         fps: Frames per second of the timeline logic.
-        frame_step: Steps to skip between evaluated frames (e.g., 10 means calculating every 10th frame).
+        frame_step: Number of frames to skip.
         tag: Optional metadata list (e.g., condition identifiers).
     """
 

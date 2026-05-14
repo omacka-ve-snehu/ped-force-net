@@ -4,7 +4,7 @@ from entities.person import Person
 from entities.obstacle import LineObstacle
 from collections import OrderedDict, defaultdict
 from typing import Callable, Any
-from entities.vector2d import Point2D, Velocity, Acceleration, closest_point_on_line
+from entities.vector2d import Point2D, Velocity, Acceleration
 from itertools import islice
 from tqdm import tqdm
 
@@ -126,7 +126,7 @@ class Frames(OrderedDict[int, Frame]):
     def approximate_velocities(
         self,
         n_window_elements: int, 
-        frame_step: int, 
+        frame_step: int,
         delta_time: float,
         fdm_method: str,  # "backward" or "central"
         print_progress: bool = True

@@ -1,7 +1,6 @@
 import torch
 import numpy as np
 from entities.scene import Scenes, Scene
-from entities.batched_frames import BatchedFrames
 from tqdm import tqdm
 from tensordict import TensorDict, tensorclass
 from typing import Optional

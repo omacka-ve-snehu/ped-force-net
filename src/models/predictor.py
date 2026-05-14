@@ -1,8 +1,6 @@
 import torch
 import os
-import utils.config as config
-from entities.vector2d import Acceleration, ForceDecomposition, Point2D
-from entities.obstacle import LineObstacle
+from entities.vector2d import Acceleration, ForceDecomposition
 from entities.scene import Scenes
 from models.base_model import BaseModel
 from data.torch_dataset import TorchSceneDataset, SceneBatchSampler
@@ -11,6 +9,9 @@ from entities.frame import Frame
 from utils.collision_loss import CollisionLoss, MSELoss
 
 class Predictor:
+    """
+    Wrapper class for training and simulating. Communicates with TrainableModule and BaseModel directly.
+    """
     def __init__(
         self, 
         model: BaseModel,
@@ -45,6 +46,11 @@ class Predictor:
         obstacle_coll_thr: float = 0.07,
         print_progress: bool = True,
     ) -> dict[str, torch.Tensor]:
+        """
+        For training, initializes data loaders, samplers, the optimizer, and the TrainableModule itself.
+        Returns:
+             The training logs.
+        """
         if loss != "mse":
             raise ValueError(f"Loss {loss} not supported")
 
@@ -111,6 +117,12 @@ class Predictor:
         return logs
 
     def predict( self, frame: Frame, return_decomposition: bool = False, return_sim_info: bool = False) -> dict[int, dict]:
+        """
+        Predicts for all pedestrians on one frame. Used by methods that simulate a scene.
+
+        Returns:
+            Dictionary of person ids and Person objects, enriched with predictions.
+        """
         data = TorchSceneDataset.prepare_prediction_batch(frame)
         if data is None:
             return {}

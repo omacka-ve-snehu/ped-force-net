@@ -113,7 +113,7 @@ class TrainableModule(torch.nn.Module):
         A dictionary with the loss and metrics should be returned.
         """
         self.optimizer.zero_grad(set_to_none=True)
-
+        # autocasting on nvidia gpus significantly improves performance
         with torch.autocast(device_type=self.device.type, dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float32):
             y_pred = self.forward(xs)
             loss = self.compute_loss(y_pred, ys, xs)
