@@ -49,6 +49,7 @@ class Evaluator:
 # Evaluation helper functions
 
 def evaluate_force_magnitudes(scene: Scene) -> dict[str, float]:
+    """Computes mean, standard deviation, and the maximum of force magnitudes."""
     magnitudes = [
         p.acceleration.magnitude()
         for frame in scene.frames.values()
@@ -62,6 +63,7 @@ def evaluate_force_magnitudes(scene: Scene) -> dict[str, float]:
     }
 
 def evaluate_force_deviation(scene_a: Scene, scene_b: Scene) -> dict[str, float]:
+    """Computes the mean of force magnitudes and force vector angles."""
     from scipy.spatial.distance import cosine
     l2s, coss = [], []
     for t in scene_a.frames:
@@ -81,6 +83,7 @@ def evaluate_force_deviation(scene_a: Scene, scene_b: Scene) -> dict[str, float]
     }
 
 def evaluate_ADE_FDE(scene_gt: Scene, scene_pred: Scene) -> dict[str, float]:
+    """Computes Average Displacement Error and Final Displacement Error."""
     ped_errors = []
     for pid in scene_gt.get_all_person_ids():
         gt_traj = {
@@ -116,6 +119,7 @@ def evaluate_ADE_FDE(scene_gt: Scene, scene_pred: Scene) -> dict[str, float]:
     }
 
 def evaluate_min_distances(scene: Scene) -> dict[str, float]:
+    """Computes mean, standard deviation, and the minimum of smallest distances in each frame."""
     min_dists = []
     for frame in scene.frames.values():
         persons = list(frame.persons.values())
@@ -172,6 +176,7 @@ def cumulative_plot(
     cumulative_crossings: np.ndarray,
     **kwargs: Any
 ):
+    """Plot the cumulative plot."""
     x = np.arange(len(cumulative_crossings))
     axes.step(x, cumulative_crossings, where='post', **kwargs)
 
@@ -186,6 +191,7 @@ def plot_time_gaps_pdf(
     show_hist: bool = False,
     **kwargs: Any
 ):
+    """Plot the distribution of time gaps via a histogram and via kernel density estimation."""
     from scipy.stats import gaussian_kde
     if show_hist:
         hist_kwargs = {k: kwargs.pop(k) for k in ['alpha', 'label', 'histtype', 'edgecolor', 'facecolor'] if k in kwargs}
@@ -207,6 +213,7 @@ def plot_smoothed(
     window_size: int = 5,
     **kwargs: Any
 ):
+    """Plot values smoothed via convolution."""
     x = np.arange(len(y))
 
     kernel = np.ones(window_size) / window_size
@@ -221,6 +228,7 @@ def plot_measurement_profile(
     measurement_area: MeasurementArea,
     **kwargs: Any,
 ) -> matplotlib.axes.Axes:
+    """Plot the measurement profile of a scene. Can plot scalars or vectors."""
     axes = plot_scene(axes, measurement_area)
     minx, miny, maxx, maxy = measurement_area.get_bounds()
     is_vector = measure_array.ndim == 3
@@ -274,7 +282,6 @@ def plot_fundamental_diagram(
         selection = (x >= left) & (x <= right)
         y_binned.append(np.nanmean(y[selection]) if np.any(selection) else np.nan)
     y_binned = np.array(y_binned)
-
     axes.plot(mids, y_binned, **kwargs)
     return axes
 
@@ -283,6 +290,7 @@ def plot_trajectories(
     scene: Scene,
     **kwargs: Any
 ):
+    """Plots pedestrian trajectories."""
     axes = plot_scene(axes, scene)
     trajectories = scene.frames.to_trajectories()
     alpha=kwargs.pop('trajectory_alpha', 1.0)
@@ -310,6 +318,7 @@ def plot_scene(
     scene: Scene | MeasurementArea,
     **kwargs: Any
 ):
+    """Plots a scene: bounding box and obstacles."""
     minx, miny, maxx, maxy = scene.get_bounds()
     marginx = (maxx - minx) * 0.05
     marginy = (maxy - miny) * 0.05
