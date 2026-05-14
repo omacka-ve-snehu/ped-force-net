@@ -117,40 +117,83 @@ def main(args: argparse.Namespace) -> None:
     )
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--model_type", required=True, type=str, help="Type of model to use (e.g., direct_net).")
-    parser.add_argument("--batch_size", required=True, type=int, default=64, help="Batch size for training.")
-    parser.add_argument("--epochs", required=True, type=int, default=5, help="Number of training epochs.")
-    parser.add_argument("--lr", "--learning_rate", required=False, type=float, default=1e-3, help="Learning rate for the optimizer.")
-    parser.add_argument("--hidden_dims", required=False, type=lambda x: tuple([list(map(int, y.split(','))) for y in x.split('-')]), default=([512], [512, 256]),
-                        help="Hidden layer dimensions for the feature MLP and the model MLP respectively, separated by a dash as a comma-separated list  (e.g., 512-512,256).")
-    parser.add_argument("--pred_horizon", required=True, type=float, default=0.5, help="Duration of the prediction horizon in seconds.")
-    parser.add_argument("--dropout", required=False, type=float, default=0.0, help="Dropout rate for the model.")
-    parser.add_argument("--dataset_folder", type=str, default="./data/datasets/julich_bottleneck_caserne",
-                        help="Path to the dataset folder.")
-    parser.add_argument("--train_scenes", required=False, type=lambda x: x.strip('[]').split(','),
-                        help="Training scenes as a comma-separated list (e.g., b090,b100) or a regular expression (eg., b.*).")
-    parser.add_argument("--exclude", action='store_true', help="Listed training scenes will be excluded")
-    parser.add_argument("--val_scenes", required=False, type=lambda x: x.strip('[]').split(','),
-                        help="Validation scenes as a comma-separated list (e.g., b160).")
-    parser.add_argument("--fdm_win_size", required=False, type=int, default=20, help="Window size for FDM (Finite Difference Method).")
-    parser.add_argument("--sampling_step", required=False, type=int, default=1, help="Sampling step size.")
-    parser.add_argument("--seed", default=21, type=int, help="Random seed.")
-    parser.add_argument("--device", default="cpu", type=str, help="Device to use (e.g., 'cpu', 'cuda').")
-    parser.add_argument("--threads", default=torch.get_num_threads(), type=int, help="Maximum number of threads to use.")
-    parser.add_argument("--redirect_output", action="store_true", help="Redirect stdout and stderr to a file if set.")
-    parser.add_argument("--num_workers", required=False, type=int, default=0, help="Number of processes to use during data loading.")
-    parser.add_argument("--prefetch_factor", required=False, type=int, help="Number of prefetched batches for dataloader.")
-    parser.add_argument("--data_augmentation", required=False, type=int, default=0,
-                        help="Creates random rotation and flips of samples during training, accepts integer values: \
-                            0 - no augmentation, 1 - randomly rotates and/or flips original data, 2 = doubles the amount of (augmented) data, etc.")
-    parser.add_argument("--torch_compile", action="store_true", help="Use torch.compile to speed up the training.")
-    parser.add_argument("--collision_penalty", required=False, nargs=2, type=float, default=None, metavar=("agent_coll_thr", "obs_coll_thr"),
-                        help="Add collision penalty to training loss during training. Pass the agent collision threshold and obstacle collision threshold.")
-    parser.add_argument("--collision_weight", required=False, type=float, default=1.0, help="Weigh the collision penalty.")
-    parser.add_argument("--logdir", required=False, type=str, help="Directory for storing weights and training information.")
-    obs_group = parser.add_mutually_exclusive_group(required=False)
-    obs_group.add_argument("--static_obs_fts", required=False, type=int, default=None, help="Vision cones representation of obstacles.")
-    obs_group.add_argument("--dynamic_obs_fts", required=False, type=int, default=30, help="Visibility of obstacles is calculated through obstacle truncation.")
+    parser = argparse.ArgumentParser(
+        description="Train DirectForceNet and FusionForceNet",
+        formatter_class=argparse.RawTextHelpFormatter
+    )
 
+    core_group = parser.add_argument_group("Core Training Arguments")
+    core_group.add_argument("--model_type", required=True, type=str,
+                            help="Type of model to use (e.g., 'direct_net', 'fusion_net').")
+    core_group.add_argument("--batch_size", required=True, type=int, default=64,
+                            help="Batch size for training. (default: 64)")
+    core_group.add_argument("--epochs", required=True, type=int, default=5,
+                            help="Number of training epochs. (default: 5)")
+    core_group.add_argument("--pred_horizon", required=True, type=float, default=1.0,
+                            help="Duration of the prediction horizon in seconds. (default: 1.0)")
+
+    model_group = parser.add_argument_group("Model Architecture")
+    model_group.add_argument("--hidden_dims", required=False,
+                             type=lambda x: tuple([list(map(int, y.split(','))) for y in x.split('-')]),
+                             default=([512], [512, 256]),
+                             help="Hidden layer dimensions for the Feature MLP and Model MLP, separated by a dash.\n"
+                                  "Format: <feature_mlp_dims>-<model_mlp_dims>\n"
+                                  "Example: '512-512,256' -> Feature MLP: [512], Model MLP: [512, 256]. (default: 512-512,256)")
+    model_group.add_argument("--dropout", required=False, type=float, default=0.5,
+                             help="Dropout rate for the model. (default: 0.5)")
+
+    opt_group = parser.add_argument_group("Optimization & Loss")
+    opt_group.add_argument("--lr", "--learning_rate", required=False, type=float, default=1e-3,
+                           help="Learning rate for the optimizer. (default: 1e-3)")
+    opt_group.add_argument("--collision_penalty", required=False, nargs=2, type=float, default=None,
+                           metavar=("AGENT_THR", "OBS_THR"),
+                           help="Add collision penalty to training loss.\n"
+                                "Requires two floats: <agent_collision_threshold> <obstacle_collision_threshold>")
+    opt_group.add_argument("--collision_weight", required=False, type=float, default=1.0,
+                           help="Weight multiplier for the collision penalty. (default: 1.0)")
+
+    data_group = parser.add_argument_group("Data & Scenes")
+    data_group.add_argument("--dataset_folder", type=str, default="./data/datasets/...",
+                            help="Path to the dataset folder. (default: ./data/datasets/...)")
+    data_group.add_argument("--train_scenes", required=False, type=lambda x: x.strip('[]').split(','),
+                            help="Training scenes as a comma-separated list (e.g., 'b090,b100')\n"
+                                 "or a regex (e.g., 'ko.*,ao.*').")
+    data_group.add_argument("--exclude", action='store_true',
+                            help="If set, the listed --train_scenes will be excluded instead of included.")
+    data_group.add_argument("--val_scenes", required=False, type=lambda x: x.strip('[]').split(','),
+                            help="Validation scenes as a comma-separated list (e.g., 'b160')")
+    data_group.add_argument("--data_augmentation", required=False, type=int, default=0,
+                            help="Data augmentation intensity (random rotations/flips):\n"
+                                 "  0 - No augmentation (default)\n"
+                                 "  1 - Randomly modifies original data\n"
+                                 "  2 - Doubles dataset size with augmented copies\n"
+                                 "  N - The dataset is N-times bigger with augmented copies.")
+    data_group.add_argument("--fdm_win_size", required=False, type=int, default=4,
+                            help="Window size for FDM (Finite Difference Method). (default: 4)")
+
+    # --- Obstacle Features ---
+    obs_group = parser.add_mutually_exclusive_group(required=False)
+    obs_group.add_argument("--static_obs_fts", required=False, type=int, default=None, metavar="N_CONES",
+                           help="[Obstacle Rep.] Use vision cones representation with N_CONES.")
+    obs_group.add_argument("--dynamic_obs_fts", required=False, type=int, default=30, metavar="N_POINTS",
+                           help="[Obstacle Rep.] Use obstacle truncation representation with N_POINTS. (default: 30)")
+
+    # --- Execution & Logging ---
+    exec_group = parser.add_argument_group("Execution & Logging")
+    exec_group.add_argument("--device", default="cpu", type=str,
+                            help="Device to use (e.g., 'cpu', 'cuda'). (default: cpu)")
+    exec_group.add_argument("--threads", default=torch.get_num_threads(), type=int,
+                            help="Maximum number of threads to use. (default: torch default)")
+    exec_group.add_argument("--num_workers", required=False, type=int, default=0,
+                            help="Number of subprocesses to use for data loading. (default: 0)")
+    exec_group.add_argument("--prefetch_factor", required=False, type=int,
+                            help="Number of prefetched batches per worker.")
+    exec_group.add_argument("--torch_compile", action="store_true",
+                            help="Use torch.compile to speed up training (requires Turing/Ampere+ GPU).")
+    exec_group.add_argument("--seed", default=21, type=int,
+                            help="Random seed for reproducibility. (default: 21)")
+    exec_group.add_argument("--logdir", required=False, type=str,
+                            help="Directory for storing weights and training info. (default: auto-generated)")
+    exec_group.add_argument("--redirect_output", action="store_true",
+                            help="Redirect stdout and stderr to 'training_info.txt' in the log directory.")
     main(parser.parse_args())
