@@ -12,3 +12,6 @@ __pycache__/
 data/forces/
 /my_weights/
 /.idea
+/src/ped_force_net.egg-info/
+predictions/
+.ipynb_checkpoints

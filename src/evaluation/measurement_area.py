@@ -96,7 +96,10 @@ class MeasurementArea:
         return self.obstacles
 
     def compute_measures(self, frames: Frames | Frame):
-        """Computes all tracked measures defined in self._mapping, stores into internal Pandas DataFrame."""
+        """
+        Computes all tracked measures defined in self._mapping, stores into internal Pandas DataFrame. 
+        Define a single frame or a slice of frames for which the measures should be computed.
+        """
         if not hasattr(self, 'obstacles'):
             if isinstance(frames, Frame):
                 obstacles = frames.obstacles
@@ -152,7 +155,7 @@ class MeasurementArea:
                     })
         self.df = pd.DataFrame(records)
 
-    def get_measurement_profile(self, measure: str, magnitude: bool, frame_num: int | slice | None = None) -> np.ndarray:
+    def get_measurement_profile(self, measure: str, magnitude: bool = False, frame_num: int | slice | None = None) -> np.ndarray:
         """
         Returns the segmented profile (2D array) of a chosen measure.
 
