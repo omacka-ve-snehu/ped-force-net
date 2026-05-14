@@ -127,7 +127,8 @@ class VideoMaker:
         color: tuple[int, int, int],
         min_pos: Point2D,
         spatial_scale: float,
-        draw_id: bool = False
+        draw_id: bool = False,
+        draw_arrows: bool = False
     ) -> None:
         """Draw a single person with their velocity and acceleration vectors."""
 
@@ -142,7 +143,7 @@ class VideoMaker:
             diff = closest_point_on_line(person.position, person.goal.p1, person.goal.p2) - person.position
 
         u = Point2D(-diff.y, diff.x).normalize()
-
+        
         left_shoulder_pos = person.position + u * shoulder_dist
         right_shoulder_pos = person.position - u * shoulder_dist
         pos_screen = self.world_to_screen(person.position, min_pos, spatial_scale, screen_height)
@@ -181,23 +182,24 @@ class VideoMaker:
                     width=self.circle_radius
                 )
 
-        vectors = [
-            (person.velocity, self.velocity_color),
-            (person.acceleration, self.acceleration_color)
-        ]
-        vectors = [(vector, color) for vector, color in vectors if vector is not None]
+        if draw_arrows:
+            vectors = [
+                (person.velocity, self.velocity_color),
+                (person.acceleration, self.acceleration_color)
+            ]
+            vectors = [(vector, color) for vector, color in vectors if vector is not None]
 
-        for vector, vec_color in vectors:
-            end_pos_world = person.position + vector
-            end_pos_screen = self.world_to_screen(end_pos_world, min_pos, spatial_scale, screen_height)
-            pygame.draw.line(
-                screen,
-                vec_color,
-                pos_screen.to_tuple(),
-                end_pos_screen.to_tuple(),
-                self.vector_line_width
-            )
-            self.draw_arrowhead(screen, pos_screen, end_pos_screen, vec_color)
+            for vector, vec_color in vectors:
+                end_pos_world = person.position + vector
+                end_pos_screen = self.world_to_screen(end_pos_world, min_pos, spatial_scale, screen_height)
+                pygame.draw.line(
+                    screen,
+                    vec_color,
+                    pos_screen.to_tuple(),
+                    end_pos_screen.to_tuple(),
+                    self.vector_line_width
+                )
+                self.draw_arrowhead(screen, pos_screen, end_pos_screen, vec_color)
 
     def draw_obstacles(
         self,
@@ -239,11 +241,12 @@ class VideoMaker:
         min_pos: Point2D,
         spatial_scale: float,
         draw_person_ids: bool = False,
+        draw_person_arrows: bool = True,
         base_color: tuple[int, int, int] = (0, 0, 0)
     ) -> None:
         """Draw all persons and obstacles for a single frame."""
         for person_id, person in frame.persons.items():
-            self.draw_person(screen, person, base_color, min_pos, spatial_scale, draw_id=draw_person_ids)
+            self.draw_person(screen, person, base_color, min_pos, spatial_scale, draw_id=draw_person_ids, draw_arrows=draw_person_arrows)
         self.draw_obstacles(screen, frame.obstacles, min_pos, spatial_scale)
 
         if self.output_dir:
@@ -253,6 +256,7 @@ class VideoMaker:
         self,
         scene: Scene,
         draw_person_ids: bool = False,
+        draw_person_arrows: bool = True,
         time_scale: float = 1.0,
         base_color: tuple[int, int, int] = (0, 0, 0)
     ) -> None:
@@ -264,7 +268,7 @@ class VideoMaker:
         scaled_fps = float(scene.fps * time_scale)
 
         for frame_number, frame in scene.frames.items():
-            self.draw_frame(screen, frame_number, frame, min_pos, spatial_scale, draw_person_ids=draw_person_ids, base_color=base_color)
+            self.draw_frame(screen, frame_number, frame, min_pos, spatial_scale, draw_person_ids=draw_person_ids, draw_person_arrows=draw_person_arrows, base_color=base_color)
             pygame.display.flip()
             clock.tick(scaled_fps)
             screen.fill(self.background_color)
@@ -307,10 +311,11 @@ class VideoMaker:
         scene: Scene,
         desc: Optional[str] = None,
         draw_person_ids: bool = False,
+        draw_person_arrows: bool = True,
         time_scale: float = 1.0,
         base_color: tuple[int, int, int] = (0, 0, 0)
     ) -> None:
-        self.draw_scene(scene, draw_person_ids=draw_person_ids, time_scale=time_scale, base_color=base_color)
+        self.draw_scene(scene, draw_person_ids=draw_person_ids, draw_person_arrows=draw_person_arrows, time_scale=time_scale, base_color=base_color)
         pygame.quit()
 
         if self.stop_export:
