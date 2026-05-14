@@ -12,8 +12,8 @@ conda activate ped-force-net
 
 ## Datasets and Model Weights
 
-The datasets Caserne and Hermes are stored in their respective folders `data/datasets/julich_bottleneck_caserne` and 
-`data/datasets/julich_hermes`. Each dataset folder is accompanied by a `.json` file which specifies scene metadata such 
+The datasets Caserne and Hermes are stored in their respective folders `/julich_bottleneck_caserne` and 
+`/julich_hermes`. Each dataset folder is accompanied by a `.json` file which specifies scene metadata such 
 as frame rate, bounding box, obstacles, etc.
 
 The model weights are stored in the `data/weights` folder. They are divided into subfolders by their training datasets. 
@@ -71,14 +71,14 @@ In the settings tab, the user can specify the settings for scene loading (FDM wi
 simulation (goal radius and whether to store visibility information). The user can load a scene, a model and run the 
 simulation.
 
-![Loaded](imgs/loaded.png)
+![Loaded Scene and Model](imgs/loaded.png)
 
 The visualizer offers a timeline for scrubbing, shows where the GT and predictions end. During the playback, the user
 has the option to filter by pedestrian IDs to see their trajectory, and visibility (if computed).
 
-![Filtering](imgs/filtering.png)
+![Filtering a Pedestrian](imgs/filtering.png)
 
 Two models can be loaded at once for comparison. The visualizer can display an overlay frame, effectively allowing for
 comparison between model vs. model/GT vs. model, at the same time.
 
-![Overlay Frame](imgs/two_models.png)
+![Active and Overlay Frames](imgs/two_models.png)
