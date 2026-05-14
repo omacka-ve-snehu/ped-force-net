@@ -229,14 +229,12 @@ class BatchedFrames:
     def compute_all_features(
         self,
         n_points: int,
-        return_positions: bool = False,
-        return_distances: bool = False,
+        return_distances: bool = False
     ) -> tuple:
         """Computes preprocessed tensor features.
 
         Args:
              n_points: The resolution of obstacle visibility (number of cones/number of points to sample on each line)
-             return_positions: Whether to return positions in individual feature tensor.
              return_distances: Whether to return distances between pedestrians and signed distances between pedestrians and obstacles.
 
         Returns:
@@ -246,8 +244,7 @@ class BatchedFrames:
         individual_features = self.compute_individual_features(
             person_positions=self.person_positions,
             person_velocities=self.person_velocities,
-            person_goals=self.person_goals,
-            return_positions=return_positions
+            person_goals=self.person_goals
         )
         interaction, int_distances = self.compute_interaction_features(
             person_positions=self.person_positions,
