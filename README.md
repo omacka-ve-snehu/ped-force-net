@@ -1,40 +1,84 @@
 # ped-force-net
 
-Same interface as in:
+Original code available from: 
 https://github.com/koutefra/ped-force-net
-**except** for training. 
+
+To begin, ensure you are currently in the directory `ped-force-net/`. Start by creating and activating an environment:
+
+```bash
+conda env create -f environment.yml
+conda activate ped-force-net
+```
+
+## Datasets and Model Weights
+
+The datasets Caserne and Hermes are stored in their respective folders `data/datasets/julich_bottleneck_caserne` and 
+`data/datasets/julich_hermes`. Each dataset folder is accompanied by a `.json` file which specifies scene metadata such 
+as frame rate, bounding box, obstacles, etc.
+
+The model weights are stored in the `data/weights` folder. They are divided into subfolders by their training datasets. 
+Except for models trained on the Caserne dataset, all have been trained with and without collision penalty for comparison. 
+For each evaluated model, the weights from the best epoch were selected (largely based on ADE/FDE scores). 
+
+These are as follows:
+```
+caserne/
+    dfn.pth     - epoch 5
+    ffn.pth     - epoch 5
+dataset_a/
+    dfn.pth     - epoch 4
+    dfn_col.pth - epoch 5
+    ffn.pth     - epoch 4
+    ffn_col.pth - epoch 5
+dataset_b/
+    dfn.pth     - epoch 8
+    dfn_col.pth - epoch 8
+    ffn.pth     - epoch 6
+    ffn_col.pth - epoch 3
+```
 
 ## Training
-Train either the **DirectForceNet** or **ForceFusionNet** model. 
-When training, you can specify the folder from which the scenes should be taken, as well as which scenes
-should be excluded with flag _--exclude_. Prediction steps replaced with prediction horizon (in seconds).
+Training can be executed via the following command:
 
 ```bash
 python src/train.py \
   --model_type fusion_net \
   --batch_size 64 \
+  --hidden_dims 256,128,64-1024,512,256,128 \
   --epochs 5 \
-  --pred_horizon 2.56 \
-  --dataset_folder ./data/datasets \
+  --pred_horizon 1.28 \
+  --dataset_folder ./data/datasets/julich_bottleneck_caserne \
   --device cuda
 ```
 
-## Provided weights in the ./data/weights folder
-* **fusion_net_01** 
-    - trained on the Caserne bottleneck dataset
-    - parameters taken from the paper with prediction horizon equal to 2.56 seconds
-* **fusion_net_02**
-    - same as fusion_net_01 with pred_horizon = 3.0 seconds
-* **fusion_net_03**
-    - same as fusion_net_02 with pred_horizon = 1.96 seconds
-* **fusion_net_04**
-    - trained on both Caserne and Hermes datasets
-    - parameters taken from the paper, but prediction horizon was set to 2.56 seconds
-    - weights of epoch 5
-* **fusion_net_05**
-    - trained on the Caserne dataset
-    - prediction horizon set to 2.56 seconds with data augmentation (trajectory rotation)
-* **fusion_net_06**
-    - trained on Caserne and Hermes datasets (excluding newly added bo scenes)
-    - prediction horizon set to 2.56 seconds with data augmentation
-    - weights of epoch 4
+To display all available options and their use, run:
+
+```bash
+python src/train.py --help
+```
+
+## Evaluation
+
+Evaluation is done primarily in jupyter notebooks, a tutorial notebook is in the `/notebooks` folder.
+
+## Visualization
+
+To open the visualizer app, run `python src/visualizer.py`.
+
+![Default View](imgs/default.png)
+
+In the settings tab, the user can specify the settings for scene loading (FDM window size and rotation) and 
+simulation (goal radius and whether to store visibility information). The user can load a scene, a model and run the 
+simulation.
+
+![Loaded](imgs/loaded.png)
+
+The visualizer offers a timeline for scrubbing, shows where the GT and predictions end. During the playback, the user
+has the option to filter by pedestrian IDs to see their trajectory, and visibility (if computed).
+
+![Filtering](imgs/filtering.png)
+
+Two models can be loaded at once for comparison. The visualizer can display an overlay frame, effectively allowing for
+comparison between model vs. model/GT vs. model, at the same time.
+
+![Overlay Frame](imgs/two_models.png)
